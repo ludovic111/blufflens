@@ -1,0 +1,13 @@
+/node_modules
+/dist
+/release
+/coverage
+/test-results
+/face_landmarker.task
+*.log
+.DS_Store
+.env*
+*.webm
+*.mp4
+*.mov
+/test/look.mjs
