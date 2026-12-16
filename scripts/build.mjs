@@ -30,6 +30,7 @@ for (const font of ["geist", "geist-mono"])
 await cp("app/index.html", "dist/site/index.html");
 await cp("app/style.css", "dist/site/style.css");
 await cp("app/logo.svg", "dist/site/logo.svg");
+await cp("server/voice.swift", "dist/voice.swift");
 const mesh = { v: [], f: [] };
 for (const line of (await readFile("assets/face.obj", "utf8")).split("\n")) {
   const [key, ...parts] = line.trim().split(/\s+/);

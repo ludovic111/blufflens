@@ -1,3 +1,6 @@
+import { dub } from "./dub.mjs";
+import { Archive, json } from "./archive.mjs";
+import { Speech } from "./speech.mjs";
 import { availableProjects, access } from "./google.mjs";
 import http from "node:http";
 import { spawn } from "node:child_process";
@@ -27,9 +30,12 @@ export function createApp({
   site = new URL("./site/", import.meta.url),
   fetcher = fetch,
   idle = false,
+  archive = new Archive(),
+  speech = new Speech(),
 } = {}) {
   env = { ...env };
   let busy = 0,
+    writes = 0,
     heartbeat = Date.now();
   const nonce = randomBytes(24).toString("base64url");
   const server = http.createServer(async (req, res) => {
@@ -58,7 +64,8 @@ export function createApp({
       if (!res.writableEnded) ac.abort();
     });
     const signal = AbortSignal.any([ac.signal, AbortSignal.timeout(140000)]);
-    let job = false;
+    let job = false,
+      writing = false;
     try {
       const { pathname, searchParams: p } = new URL(req.url, origin);
       if (req.method === "GET" && pathname === "/auth/callback") {
@@ -115,31 +122,95 @@ export function createApp({
         account.logout();
         return send(200, {});
       }
-      if (!["/mute", "/predict"].includes(pathname)) return send(404, {});
-      if (busy >= 3) return send(429, { error: "busy" });
+      const storing = [
+        "/archive/open",
+        "/archive/part",
+        "/archive/event",
+        "/archive/finish",
+      ].includes(pathname);
+      if (storing || pathname === "/speech") {
+        if (writes >= 12) return send(429, { error: "busy" });
+        writing = true;
+        writes++;
+        const chunks = [];
+        let size = 0;
+        for await (const chunk of req) {
+          size += chunk.length;
+          if (size > (pathname === "/archive/part" ? limit : 8192))
+            throw new AppError("length");
+          chunks.push(chunk);
+        }
+        const data = Buffer.concat(chunks);
+        if (storing) {
+          try {
+            return send(200, await archive.route(pathname, p, data));
+          } catch (e) {
+            throw new AppError(e.message === "space" ? "space" : "archive");
+          }
+        }
+        const { text, lang } = json(data);
+        return send(
+          200,
+          await speech.speak(text, lang === "fr" ? "fr" : "en", signal),
+          "audio/wav",
+        );
+      }
+      if (!["/mute", "/predict", "/live", "/dub"].includes(pathname))
+        return send(404, {});
+      if (busy >= (pathname === "/live" ? 4 : 3))
+        return send(429, { error: "busy" });
       job = true;
       busy++;
       const chunks = [];
       let size = 0;
       for await (const chunk of req) {
         size += chunk.length;
-        if (size > limit) throw new AppError("length");
+        if (size > (pathname === "/live" ? 2400000 : limit))
+          throw new AppError("length");
         chunks.push(chunk);
       }
       const data = Buffer.concat(chunks);
       if (!data.length) throw new AppError("media");
+      if (pathname === "/dub") {
+        const form = await new Response(data, {
+          headers: { "Content-Type": req.headers["content-type"] },
+        }).formData();
+        const { movie, timing } = await dub(form, speech, signal);
+        res.setHeader("X-Timing", JSON.stringify(timing));
+        return send(200, movie, "video/mp4");
+      }
       if (pathname === "/mute")
         return send(200, await mute(data, signal), "video/mp4");
       const mode = p.get("mode"),
         role = p.get("role");
       if (!modes.includes(mode) || !roles(mode).includes(role))
         return send(400, {});
+      if (pathname === "/live")
+        return send(
+          200,
+          await predict({
+            live: true,
+            env,
+            account,
+            mode,
+            role,
+            data,
+            clip: {
+              signal: AbortSignal.any([signal, AbortSignal.timeout(18000)]),
+            },
+            lang: p.get("lang"),
+            model: p.get("model"),
+            provider: p.get("provider"),
+            fetcher,
+          }),
+        );
       const answer = await withClip(data, signal, async (clip) => {
         checkMuted(clip);
         return predict({
           env,
           account,
           clip,
+          framing: p.get("framing"),
           data,
           mode,
           role,
@@ -155,11 +226,13 @@ export function createApp({
         send(400, { error: e instanceof AppError ? e.message : "service" });
     } finally {
       if (job) busy--;
+      if (writing) writes--;
     }
   });
+  server.on("close", () => speech.close());
   if (idle) {
     const timer = setInterval(() => {
-      if (!busy && Date.now() - heartbeat > 300000) server.close();
+      if (!busy && !writes && Date.now() - heartbeat > 300000) server.close();
     }, 30000);
     server.on("close", () => clearInterval(timer));
   }

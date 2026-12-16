@@ -20,7 +20,9 @@ export async function availableProjects(signal, command = cli) {
   return data
     .map((p) => p.projectId)
     .filter(valid)
-    .filter((id) => id.startsWith("gen-lang-client-"));
+    .filter(
+      (id) => id.startsWith("gen-lang-client-") || id.startsWith("blufflens-"),
+    );
 }
 export async function access(project, signal, adc = false, command = cli) {
   if (!valid(project)) throw new AppError("project");

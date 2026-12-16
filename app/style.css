@@ -1470,3 +1470,360 @@ input:disabled {
 .google .btn {
   margin-bottom: 0;
 }
+.modeSwitch,
+.engine {
+  display: flex;
+  background: #0b0d0e;
+  border: 1px solid #ffffff13;
+  border-radius: 11px;
+  padding: 3px;
+  gap: 3px;
+  margin-top: 19px;
+}
+.modeSwitch button,
+.engine button {
+  justify-content: center;
+  flex: 1;
+  font-weight: 520;
+  color: var(--soft);
+  font-size: 13px;
+  gap: 8px;
+  min-width: 0;
+  padding: 8px 4px;
+  border-radius: 8px;
+}
+.modeSwitch svg,
+.engine svg,
+.directPanel svg {
+  width: 16px;
+  height: 16px;
+}
+.modeSwitch button[aria-pressed="true"],
+.engine button[aria-pressed="true"] {
+  background: #24282a;
+  box-shadow:
+    0 1px 4px #0003,
+    inset 0 0 0 1px #ffffff0d;
+  color: #fff;
+}
+.modeSwitch button[aria-pressed="true"] svg,
+.engine button[aria-pressed="true"] svg {
+  color: var(--green);
+}
+.engine {
+  margin: 0;
+}
+.engine button {
+  font-size: 12px;
+  padding: 7px 1px;
+}
+.engine button + button {
+  flex: 1.3;
+}
+.directPanel {
+  display: flex;
+  flex-direction: column;
+  gap: 13px;
+  padding: 16px 0 19px;
+  border-top: 1px solid var(--stroke);
+  overflow-wrap: anywhere;
+}
+.directPanel p {
+  font-size: 13px;
+}
+.directPanel .caps {
+  color: var(--soft);
+}
+.directState,
+.lines div,
+.trained button {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 14px;
+  letter-spacing: -0.02em;
+}
+.directState {
+  font-weight: 510;
+}
+.directPanel input {
+  min-width: 0;
+  flex: 1;
+}
+.trained {
+  max-height: 130px;
+  overflow: auto;
+}
+.trained button {
+  width: 100%;
+  padding: 5px 0;
+  text-align: left;
+  color: var(--soft);
+}
+.trained svg {
+  flex-shrink: 0;
+  margin-left: auto;
+}
+.lines div {
+  justify-content: space-between;
+  gap: 10px;
+  padding: 7px 0;
+}
+.lines small {
+  white-space: nowrap;
+  font: 11px Mono;
+  color: var(--green);
+}
+.lines b {
+  font-size: 20px;
+  line-height: 1.14;
+  font-weight: 520;
+  letter-spacing: -0.03em;
+}
+.lines div + div {
+  opacity: 0.62;
+}
+.lines div + div b {
+  font-size: 14px;
+}
+.pulseDot {
+  animation: radiate 1.45s ease-out infinite;
+}
+@keyframes radiate {
+  from {
+    box-shadow: 0 0 0 0 #c5fc7044;
+  }
+  to {
+    box-shadow: 0 0 0 8px #c5fc7000;
+  }
+}
+.caption {
+  position: absolute;
+  left: 5%;
+  right: 5%;
+  bottom: 18%;
+  pointer-events: none;
+  text-align: center;
+  animation: caption 0.19s cubic-bezier(0.165, 0.84, 0.44, 1) both;
+}
+.caption span {
+  display: inline-block;
+  background: #080909db;
+  border-radius: 12px;
+  padding: 10px 21px;
+  letter-spacing: -0.05em;
+  font-size: clamp(22px, 2.8vw, 50px);
+  font-weight: 550;
+  line-height: 1.18;
+  overflow-wrap: anywhere;
+  box-shadow: 0 2px 18px #0003;
+}
+.cinema {
+  position: absolute;
+  width: 100%;
+  height: 100%;
+  inset: 0;
+  object-fit: contain;
+  background: black;
+  z-index: 4;
+  display: none;
+}
+.cinema.playing {
+  display: block;
+  animation: appear 0.18s var(--ease);
+}
+.resultShow strong span {
+  display: inline-block;
+  white-space: pre-wrap;
+  max-width: 100%;
+  animation: caption 0.35s cubic-bezier(0.165, 0.84, 0.44, 1) both;
+  animation-delay: calc(var(--n) * 38ms);
+}
+@keyframes caption {
+  from {
+    opacity: 0;
+    transform: translateY(11px) scale(0.98);
+    filter: blur(6px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+    filter: blur(0);
+  }
+}
+.readout {
+  position: absolute;
+  inset-inline: 15%;
+  top: 64%;
+  height: 30px;
+  z-index: 3;
+  display: flex;
+  justify-content: center;
+  gap: 5px;
+  pointer-events: none;
+}
+.readout i {
+  width: 3px;
+  opacity: 0.7;
+  transform-origin: center;
+  background: var(--green);
+  animation: readpulse 1.1s linear infinite both;
+  animation-delay: calc(var(--i) * 41ms -1.1s);
+}
+@keyframes readpulse {
+  0%,
+  49%,
+  100% {
+    transform: scaleY(0.12);
+    opacity: 0.35;
+  }
+  75% {
+    transform: scaleY(1);
+    opacity: 1;
+  }
+}
+@media (max-height: 850px) and (min-width: 911px) {
+  .modeSwitch {
+    margin-top: 12px;
+  }
+  .modeSwitch + .subtitle {
+    margin: 10px 0;
+  }
+  .modeSwitch ~ .source {
+    margin-bottom: 14px;
+  }
+  .modeSwitch ~ .blank {
+    min-height: 124px;
+    padding: 16px 0;
+  }
+  .modeSwitch ~ .blank .wave {
+    height: 48px;
+    margin-bottom: 14px;
+  }
+}
+@media (max-width: 910px) {
+  .stage:has(+ aside .modeSwitch) {
+    margin-top: 0;
+  }
+  .console:has(.modeSwitch) {
+    position: relative;
+  }
+  .modeSwitch {
+    position: absolute;
+    top: 1px;
+    margin-top: 6px;
+    width: min(340px, 87vw);
+    left: 50%;
+    transform: translateX(-50%);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .caption,
+  .cinema.playing,
+  .resultShow strong span,
+  .pulseDot,
+  .readout i {
+    animation: none;
+  }
+}
+.liveBet,
+.lastBet {
+  --color: var(--green);
+  background: #080b0cee;
+  border-radius: 12px;
+  color: var(--color);
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+.liveBet.bluff,
+.lastBet.bluff {
+  --color: var(--red);
+}
+.liveBet {
+  position: absolute;
+  top: 18%;
+  left: 4%;
+  padding: 11px 18px;
+  box-shadow: inset 3px 0 var(--color);
+  pointer-events: none;
+  animation: caption 0.24s var(--ease) both;
+}
+.liveBet span,
+.lastBet span {
+  color: #d0d2d0;
+}
+.liveBet b,
+.lastBet b {
+  font:
+    600 clamp(22px, 2.3vw, 42px)/1.1 Geist,
+    sans-serif;
+  letter-spacing: -0.045em;
+}
+.lastBet {
+  padding: 13px 12px;
+}
+.lastBet b {
+  font-size: 22px;
+}
+.lastBet small {
+  margin-left: auto;
+  font: 11px Mono;
+}
+.lines em,
+.caption em {
+  font: 500 0.62em Mono;
+  color: #b1b6b1;
+  vertical-align: middle;
+}
+@media (max-width: 560px) {
+  .liveBet {
+    top: 21%;
+    padding: 6px 11px;
+  }
+  .liveBet b {
+    font-size: 17px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .liveBet {
+    animation: none;
+  }
+}
+.mixType {
+  margin-top: 6px;
+}
+.mixType button {
+  padding: 5px 6px;
+}
+.note {
+  color: var(--green);
+}
+.autoLine {
+  padding: 12px 0 16px;
+  border-top: 1px solid var(--stroke);
+}
+.autoLine .caps {
+  color: var(--green);
+}
+.autoLine p {
+  margin-top: 6px;
+  font-size: 13px;
+}
+.autoLine ~ .blank {
+  padding: 14px 0;
+  min-height: 90px;
+}
+.autoLine ~ .blank .wave {
+  height: 46px;
+  margin-bottom: 10px;
+}
+.liveToggle {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  font-size: 14px;
+}
+.mixType {
+  margin-top: 14px;
+}

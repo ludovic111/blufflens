@@ -8,7 +8,12 @@ export async function api(path, body, signal) {
     },
   });
   if (!res.ok) throw new Error((await res.json()).error || "service");
-  return path === "mute" ? res.blob() : res.json();
+  if (path === "dub")
+    return {
+      movie: await res.blob(),
+      timing: JSON.parse(res.headers.get("X-Timing")),
+    };
+  return path === "mute" || path === "speech" ? res.blob() : res.json();
 }
 export const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 export function download(url, name) {
@@ -23,7 +28,7 @@ export function exportSession(rows) {
   const blob = new Blob(
     [
       JSON.stringify(
-        rows.map(({ url, original, ...r }) => r),
+        rows.map(({ url, original, final, ...r }) => r),
         null,
         2,
       ),
@@ -38,6 +43,7 @@ export function release(take) {
   if (!take) return;
   URL.revokeObjectURL(take.url);
   URL.revokeObjectURL(take.original);
+  if (take.final) URL.revokeObjectURL(take.final);
 }
 export const playground =
   "https://aistudio.google.com/apps/bundled/gemini-decisions-api-playground?fullscreenApplet=true";
@@ -67,6 +73,30 @@ export function record(stream, finish, fail) {
 }
 export const message = (reason, t) => {
   const errors = {
+    autoplay: t(
+      "Le navigateur a bloqué le démarrage. Ta vidéo est prête dans le lecteur.",
+      "Autoplay blocked by browser. Your video is ready in the player.",
+    ),
+    framing: t(
+      "Visage insuffisamment visible. Rapproche-toi, éclaire ta bouche et garde le visage dans le cadre.",
+      "Keep your face visible, bring it closer and light your mouth.",
+    ),
+    archive: t(
+      "Sauvegarde incomplète. Vérifie les fichiers et l’espace disque.",
+      "Incomplete save. Check your files and disk space.",
+    ),
+    space: t(
+      "Espace disque insuffisant. Direct interrompu.",
+      "Insufficient disk space. Live stopped.",
+    ),
+    tracking: t(
+      "Le suivi du visage a échoué. Rouvre la caméra.",
+      "Face tracking failed. Reopen the camera.",
+    ),
+    sample: t(
+      "Aucun mouvement lisible. Articule une phrase courte.",
+      "No clear motion. Mouth a short phrase.",
+    ),
     NotAllowedError: t(
       "Accès refusé. Autorise la caméra dans ton navigateur ou importe un fichier.",
       "Access denied. Allow the camera in your browser or import a clip.",
@@ -154,3 +184,77 @@ export const message = (reason, t) => {
   };
   return errors[reason] || errors.service;
 };
+
+export async function openArchive(mode) {
+  const { id, name } = await api("archive/open?mode=" + mode);
+  return {
+    name,
+    event: (e) => api("archive/event?id=" + id, JSON.stringify(e)),
+    part: (file, index, blob) =>
+      api("archive/part?" + new URLSearchParams({ id, file, index }), blob),
+    finish: (file, audio = false) =>
+      api(
+        "archive/finish?" +
+          new URLSearchParams({ id, file, audio: audio ? "1" : "0" }),
+      ),
+  };
+}
+
+export async function saveTake(row, raw, muted) {
+  const a = await openArchive(row.mode);
+  await Promise.all([
+    a.part("original." + row.ext, 0, raw),
+    a.part("silent.mp4", 0, muted),
+    a.event({ type: "take", number: row.number, mode: row.mode }),
+  ]);
+  return a;
+}
+export function film(archive, key, stream, fail) {
+  const type = ["video/webm;codecs=vp8,opus", "video/webm", "video/mp4"].find(
+    (t) => MediaRecorder.isTypeSupported(t),
+  );
+  const recorder = new MediaRecorder(stream, {
+    ...(type ? { mimeType: type } : {}),
+    videoBitsPerSecond: 7500000,
+    audioBitsPerSecond: 192000,
+  });
+  const file = key + (recorder.mimeType.includes("mp4") ? ".mp4" : ".webm");
+  let queue = Promise.resolve(),
+    idx = 0,
+    broken = false,
+    backlog = 0;
+  const failed = (e) => {
+    if (!broken) {
+      broken = true;
+      fail(e);
+    }
+  };
+  const finished = new Promise((resolve, reject) => {
+    recorder.ondataavailable = ({ data }) => {
+      if (!data.size || broken) return;
+      backlog += data.size;
+      if (backlog > 48000000) return failed(Error("archive"));
+      queue = queue
+        .then(async () => {
+          if (broken) return;
+          await archive.part(file, idx++, data);
+          backlog -= data.size;
+        })
+        .catch(failed);
+    };
+    recorder.onerror = () => failed(Error("recording"));
+    recorder.onstop = () =>
+      queue
+        .then(() => {
+          if (broken || !idx) throw Error("archive");
+          return archive.finish(file, stream.getAudioTracks().length > 0);
+        })
+        .then(resolve, reject);
+  });
+  finished.catch(() => {});
+  recorder.start(900);
+  return () => {
+    if (recorder.state !== "inactive") recorder.stop();
+    return finished;
+  };
+}

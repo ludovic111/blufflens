@@ -64,6 +64,10 @@ export function Monitor({
   withSound,
   showVideo,
   count,
+  sensor,
+  feed,
+  direct,
+  revealScreen,
 }) {
   const video = useRef(null),
     overlay = useRef(null),
@@ -108,8 +112,10 @@ export function Monitor({
           }
           const points = engine.detectForVideo(el, now).faceLandmarks[0];
           landmarks(ctx, points, mode);
+          sensor?.current?.(el, canvas, points, now);
           setFace(points?.length ? "on" : "missing");
         } catch {
+          sensor?.current?.(el, canvas, null, now, true);
           setFace("off");
           return;
         }
@@ -126,7 +132,16 @@ export function Monitor({
         frame = requestAnimationFrame(loop);
       })
       .catch(() => {
-        if (!disposed) setFace("off");
+        if (!disposed) {
+          sensor?.current?.(
+            video.current,
+            canvas,
+            null,
+            performance.now(),
+            true,
+          );
+          setFace("off");
+        }
       });
     return () => {
       disposed = true;
@@ -134,11 +149,13 @@ export function Monitor({
       cancelAnimationFrame(frame);
       ctx.clearRect(0, 0, canvas.width, canvas.height);
     };
-  }, [live, trackingOn, mode, stream]);
-  const recording = phase === "record";
+  }, [live, trackingOn, mode, stream, sensor]);
+  const recording = phase === "record" || phase === "live";
   const headline =
-    take?.mode === "voice"
-      ? take.voice
+    take?.mode === "voice" || (take?.freeMix && take.reveal === 1)
+      ? take.voice === "?"
+        ? t("Illisible", "Unclear")
+        : take.voice
       : take?.mode === "duel" && take.reveal === 1
         ? {
             red: t("Rouge", "Red"),
@@ -148,15 +165,28 @@ export function Monitor({
         : null;
   const verdict =
     take?.bluff === "bluff" ? t("il ment.", "bluff.") : t("vérité.", "truth.");
-  const status = recording
-    ? t("REC", "REC")
-    : take
-      ? withSound
-        ? t("Original", "Original")
-        : t("Copie muette", "Silent copy")
-      : live
-        ? t("En direct", "Live")
-        : t("Caméra coupée", "Camera off");
+  const playback =
+    withSound === "final" && take?.final
+      ? take.final
+      : withSound
+        ? take?.original
+        : take?.url;
+  const status =
+    phase === "train"
+      ? t("Apprentissage", "Training")
+      : recording
+        ? direct
+          ? t("Direct · REC", "Live · REC")
+          : t("REC", "REC")
+        : take
+          ? withSound === "final"
+            ? t("Montage", "Final edit")
+            : withSound
+              ? t("Original", "Original")
+              : t("Copie muette", "Silent copy")
+          : live
+            ? t("En direct", "Live")
+            : t("Caméra coupée", "Camera off");
   const faceState = {
     load: t("Initialisation", "Starting"),
     on: t("Visage détecté", "Face detected"),
@@ -197,9 +227,10 @@ export function Monitor({
       )}
       {take && (
         <video
-          key={withSound ? take.original : take.url}
+          key={playback}
           className="playback"
-          src={withSound ? take.original : take.url}
+          src={playback}
+          autoPlay={withSound === "final"}
           controls
           playsInline
           preload="auto"
@@ -225,7 +256,34 @@ export function Monitor({
           {take ? "#" + String(take.number).padStart(2, "0") : time}
         </div>
       </div>
-      {take && take.reveal > 0 && !withSound && (
+      <canvas
+        className={"cinema " + (phase === "reveal" ? "playing" : "")}
+        ref={revealScreen}
+        width="1280"
+        height="720"
+        aria-hidden="true"
+      />
+      {direct && phase === "live" && feed.bet && (
+        <div
+          key={"bet" + feed.bet.id}
+          className={"liveBet " + feed.bet.result}
+          role="status"
+        >
+          <span className="caps">
+            {t("Pari IA", "AI bet")} #{feed.bet.id}
+          </span>
+          <b>{feed.bet.text}</b>
+        </div>
+      )}
+      {direct && phase === "live" && feed.caption && (
+        <div key={feed.at} className="caption">
+          <span>
+            {mode !== "voice" && <em>#{feed.captionId} </em>}
+            {feed.caption}
+          </span>
+        </div>
+      )}
+      {take && take.reveal > 0 && !withSound && phase !== "reveal" && (
         <div
           key={take.reveal}
           className={"resultShow " + (!headline ? take.bluff : "")}
@@ -235,7 +293,13 @@ export function Monitor({
               ? t("Lecture proposée", "Lip reading")
               : t("Pari de l’IA", "AI guess")}
           </span>
-          <strong>{headline || verdict}</strong>
+          <strong>
+            {(headline || verdict).split(" ").map((word, i) => (
+              <span key={i} style={{ "--n": Math.min(i, 9) }}>
+                {word}{" "}
+              </span>
+            ))}
+          </strong>
         </div>
       )}
       {!take && (
@@ -282,20 +346,33 @@ export function Monitor({
           </div>
         </div>
       )}
+      {phase === "analysis" && (
+        <div className="readout" aria-hidden="true">
+          {Array.from({ length: 28 }, (_, i) => (
+            <i key={i} style={{ "--i": i }} />
+          ))}
+        </div>
+      )}
       {phase === "count" && (
         <div className="count" key={count}>
           {count}
         </div>
       )}
-      {["prepare", "opening", "analysis"].includes(phase) && (
+      {["prepare", "opening", "analysis", "framing", "render"].includes(
+        phase,
+      ) && (
         <div className="busy">
           <div className="sweep" />
           <div className="caps">
-            {phase === "analysis"
-              ? t("Analyse en cours", "Analyzing")
-              : phase === "opening"
-                ? t("Accès à la caméra", "Opening camera")
-                : t("Suppression du son", "Removing audio")}
+            {phase === "framing"
+              ? t("Cadrage des lèvres", "Framing lips")
+              : phase === "render"
+                ? t("Synchronisation de la voix", "Synchronizing speech")
+                : phase === "analysis"
+                  ? t("Analyse en cours", "Analyzing")
+                  : phase === "opening"
+                    ? t("Accès à la caméra", "Opening camera")
+                    : t("Suppression du son", "Removing audio")}
           </div>
         </div>
       )}

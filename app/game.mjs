@@ -39,13 +39,29 @@ export function normalize(mode, role, raw) {
 }
 export function score(row, said, actual) {
   const truth =
-    row.mode === "duel" ? (said === actual ? "truth" : "bluff") : actual;
+    row.mode === "duel" && !row.freeMix
+      ? said === actual
+        ? "truth"
+        : "bluff"
+      : actual;
   return {
     ...row,
     said,
     actual,
     truth,
-    voicePoint: row.mode === "duel" ? Number(row.voice === said) : null,
+    voicePoint:
+      row.mode === "duel" && !row.freeMix ? Number(row.voice === said) : null,
     bluffPoint: Number(row.bluff === truth),
   };
+}
+
+export function readPrompt(lang, fps) {
+  const rate = Math.round(fps * 10) / 10;
+  return lang === "fr"
+    ? "Lecture labiale en français courant. La personne joue volontairement et articule une phrase courte sans son. Les images sont des instants consécutifs d’une seule prise. Déduis la succession exacte des syllabes par les ouvertures, arrondis et fermetures de la bouche, dents, langue et contacts avec la lèvre inférieure. Compare les formulations plausibles synchronisées à toute la séquence. Restitue les mots tels qu’ils ont été articulés, même familiers ou grossiers. Ne réponds pas à la personne, n'invente aucun contexte. Donne uniquement la transcription la plus probable, ou ? si insuffisant. Il y a " +
+        rate +
+        " images par seconde."
+    : "Read the lips of a consenting player silently mouthing one short phrase in English. Frames are chronological, " +
+        rate +
+        " per second, all from one take. Match openings, closures, rounding and teeth and tongue contact to each syllable. Preserve colloquial words. Do not answer the speaker or invent context. Return the most plausible transcript alone or ? when the image evidence is insufficient.";
 }

@@ -331,3 +331,203 @@ test("Google project selection filters suggestions and never uses project text a
   );
   await assert.rejects(access("bad project!", signal, false, cmd), /project/);
 });
+
+import { Gate, sample, Pipeline } from "../app/motion.mjs";
+import { Archive } from "../server/archive.mjs";
+test("Motion gate rejects stillness and face loss, captures a pause and splits continuous motion", () => {
+  const gate = new Gate(1450);
+  let now = 0;
+  const tick = (x) => gate.feed((now += 68), [x, 0.55, 0.14, 0.33], now);
+  for (let i = 0; i < 45; i++) assert.equal(tick(0.002 * (i % 3)), undefined);
+  tick(0.08);
+  tick(0.14);
+  gate.feed((now += 68), null);
+  for (let i = 0; i < 10; i++) assert.equal(tick(0), undefined);
+  const complete = [0.05, 0.12, 0.16, 0.04, 0, ...Array(8).fill(0)]
+    .map(tick)
+    .filter(Boolean);
+  assert.equal(complete.length, 1);
+  const phrase = complete[0].packets;
+  assert.ok(phrase.length >= 8);
+  const continuous = Array.from({ length: 55 }, (_, i) => (i % 2) * 0.1)
+    .map(tick)
+    .filter(Boolean);
+  assert.equal(continuous.length, 2);
+  const selected = sample(continuous[0].packets);
+  assert.equal(selected.length, 16);
+  assert.equal(selected[0], continuous[0].packets[0]);
+  assert.equal(selected.at(-1), continuous[0].packets.at(-1));
+});
+test("Concurrent phrases keep order, bound pending work and cancel late results", async () => {
+  const results = [],
+    requests = new Map();
+  const p = new Pipeline(
+    (id, signal) =>
+      new Promise((resolve) => requests.set(id, { resolve, signal })),
+    (answer) => results.push(answer),
+    assert.fail,
+  );
+  const flush = () => new Promise((resolve) => setImmediate(resolve));
+  p.add(1);
+  p.add(2);
+  p.add(3);
+  assert.equal(p.add(4), true);
+  await flush();
+  requests.get(2).resolve("second");
+  await flush();
+  assert.deepEqual(results, []);
+  requests.get(1).resolve("first");
+  await flush();
+  assert.deepEqual(results, ["first", "second"]);
+  assert.equal(requests.has(3), false);
+  assert.equal(requests.has(4), true);
+  p.stop();
+  assert.ok(requests.get(4).signal.aborted);
+  requests.get(4).resolve("late");
+  await flush();
+  assert.deepEqual(results, ["first", "second"]);
+});
+test("Astra and Decision live requests are image-only and keep free speech in the mixed mode", async () => {
+  const image = await run("ffmpeg", [
+    "-v",
+    "error",
+    "-f",
+    "lavfi",
+    "-i",
+    "testsrc2=size=256x128",
+    "-frames:v",
+    "1",
+    "-threads",
+    "1",
+    "-f",
+    "mjpeg",
+    "pipe:1",
+  ]);
+  const base = {
+    env: {},
+    account: { active: { models: [{ id: "gpt-6.3-astra" }], token: "sample" } },
+    model: "gpt-6.3-astra",
+    live: true,
+    lang: "fr",
+    mode: "duel",
+    role: "voice",
+    clip: { signal },
+    provider: "chatgpt",
+    data: image,
+  };
+  const result = await predict({
+    ...base,
+    fetcher: async (u, o) => {
+      const q = JSON.parse(o.body);
+      assert.equal(q.input[0].content.length, 2);
+      assert.equal(q.input[0].content[1].type, "input_image");
+      assert.equal(q.store, false);
+      assert.equal(q.reasoning.effort, "low");
+      assert.doesNotMatch(q.input[0].content[0].text, /rouge/);
+      return stream([
+        {
+          content: [
+            { type: "output_text", text: "Bonjour avec le son coupé." },
+          ],
+        },
+      ]);
+    },
+  });
+  assert.equal(result.result, "Bonjour avec le son coupé.");
+  const bluff = await predict({
+    ...base,
+    provider: "gemini",
+    role: "bluff",
+    env: { BLUFFLENS_GEMINI_KEY: "sample" },
+    fetcher: async (u, o) => {
+      const q = JSON.parse(o.body);
+      assert.equal(q.input[0].mime_type, "image/jpeg");
+      assert.equal(q.input[0].type, "image");
+      assert.equal(q.model, "gemini-decision-2");
+      return Response.json({ answers: { guess: { choice: "truth" } } });
+    },
+  });
+  assert.equal(bluff.result, "truth");
+  await assert.rejects(
+    predict({ ...base, data: Buffer.from("not a jpeg") }),
+    /media/,
+  );
+  await assert.rejects(predict({ ...base, model: "other" }), /model/);
+});
+test("Local archive restricts paths, enforces sequential chunks and keeps caption lanes separate", async (t) => {
+  const tmp = await mkdtemp(join(tmpdir(), "blufflens-store-"));
+  t.after(() => rm(tmp, { recursive: true, force: true }));
+  const store = new Archive(tmp);
+  const send = (path, opts, data) =>
+    store.route(
+      "/archive/" + path,
+      new URLSearchParams(opts),
+      Buffer.from(data || ""),
+    );
+  const { id, name } = await send("open", { mode: "live" });
+  const opts = { id, file: "live.webm", index: 0 };
+  await assert.rejects(
+    send("part", { ...opts, file: "../test.webm" }, "123"),
+    /archive/,
+  );
+  await assert.rejects(
+    send("part", { ...opts, id: "unknown" }, "123"),
+    /archive/,
+  );
+  await send("part", opts, "part1");
+  await assert.rejects(send("part", opts, "part2"), /archive/);
+  await send("part", { ...opts, index: 1 }, "part2");
+  assert.equal(
+    await readFile(join(tmp, name, "live.webm"), "utf8"),
+    "part1part2",
+  );
+  for (const type of ["speech", "bet"])
+    await send(
+      "event",
+      { id },
+      JSON.stringify({ type, start: 1234, end: 2400, text: type }),
+    );
+  assert.match(
+    await readFile(join(tmp, name, "voice.srt"), "utf8"),
+    /00:00:01,234 --> 00:00:02,400\nspeech/,
+  );
+  assert.match(await readFile(join(tmp, name, "bluff.srt"), "utf8"), /\nbet\n/);
+});
+import { trimVoice, timing } from "../server/dub.mjs";
+import { windowFor } from "../app/framing.mjs";
+import { speechFrames } from "../server/media.mjs";
+test("Automatic dubbing isolates a phrase and preserves the order and shape of dense crops", () => {
+  const rows = Array.from({ length: 43 }, (_, i) => ({
+    time: i * 0.08,
+    features: [i >= 14 && i <= 33 ? 0.16 : 0.01],
+    x: 640,
+    y: 430,
+    scale: 200,
+  }));
+  const window = windowFor(rows, 3.44, 1280, 720);
+  assert.ok(
+    Math.abs(window[0] - 0.84) < 0.001 && Math.abs(window[1] - 2.96) < 0.001,
+  );
+  assert.equal(windowFor([], 4, 1280, 720), null);
+  const clip = { duration: 3.44, v: { width: 1280, height: 720 } };
+  const { frames } = speechFrames(clip, window.join(","));
+  assert.equal(frames.fps, 25);
+  assert.equal(frames.crop.width, 332);
+  assert.equal(frames.crop.height, 240);
+  assert.throws(() => speechFrames(clip, "0,1,-.1,.2,1,1"), /crop/);
+  assert.ok(speechFrames({ ...clip, duration: 15 }).frames.fps * 15 <= 80);
+});
+test("Voice trimming, subtitle onset, tempo and length bounds", () => {
+  const tone = Buffer.alloc(48000);
+  for (let i = 4800; i < 41600; i += 2) tone.writeInt16LE(1200, i);
+  const trimmed = trimVoice(tone);
+  assert.equal(trimmed.length, 38478);
+  assert.throws(() => trimVoice(Buffer.alloc(48000)), /voice/);
+  const t = timing(3.2, 1, 2.7, 1.6);
+  assert.equal(t.onset, 1);
+  assert.ok(Math.abs(t.finish - 2.7) < 0.001);
+  assert.equal(t.length, 3.2);
+  const slow = timing(3, 0.5, 2, 4);
+  assert.ok(slow.tempo <= 2 && slow.length >= slow.finish);
+  assert.throws(() => timing(2, 3, 4, 2), /media/);
+});

@@ -1,6 +1,6 @@
 {
   "name": "blufflens",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "private": true,
   "type": "module",
   "license": "MIT",
@@ -11,7 +11,7 @@
     "build": "node scripts/build.mjs",
     "start": "node dist/serve.mjs --open",
     "test": "node --test test/core.test.mjs",
-    "test:browser": "node test/browser.mjs",
+    "test:browser": "node test/browser.mjs && node test/live-browser.mjs",
     "format": "prettier --write app server scripts test",
     "pack": "node scripts/pack.mjs"
   },

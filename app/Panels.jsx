@@ -290,6 +290,31 @@ export function Settings({
           ))}
         </select>
       </label>
+      <label>
+        {t("Doublage en un clic", "One-click dubbing")}
+        <input
+          type="checkbox"
+          role="switch"
+          checked={prefs.automatic}
+          onChange={(e) => set({ automatic: e.target.checked })}
+        />
+      </label>
+      <label>
+        {t("Sauvegarde automatique", "Auto-save")}
+        <input
+          type="checkbox"
+          role="switch"
+          checked={prefs.save ?? config.saveDefault ?? false}
+          onChange={(e) => set({ save: e.target.checked })}
+        />
+      </label>
+      <p>
+        ~/{config.movieDir}/Blufflens ·{" "}
+        {t(
+          "Prises, imports et révélations à venir. Le direct garde la caméra et le montage. Effacer l’historique ne supprime aucun fichier.",
+          "Future takes, imports and reveals. Live keeps the camera and edit. Clearing history leaves these files intact.",
+        )}
+      </p>
       {["mic", "tracking"].map((key) => (
         <label key={key}>
           {key === "mic"
@@ -349,7 +374,7 @@ export function HistoryPanel({ rows, t, titles, restore, clear }) {
               {r.truth && (
                 <span className="caps">
                   {(r.voicePoint ?? 0) + r.bluffPoint}/
-                  {r.mode === "duel" ? 2 : 1}
+                  {r.mode === "duel" && !r.freeMix ? 2 : 1}
                 </span>
               )}
               <ChevronRight />
@@ -403,7 +428,11 @@ function Manual({ role, take, t, apply, lang }) {
   const [value, setValue] = useState("");
   const [copy, setCopy] = useState(false);
   const [show, setShow] = useState(false);
-  const prompt = promptFor(take.mode, role, lang);
+  const prompt = promptFor(
+    take.freeMix && role === "voice" ? "voice" : take.mode,
+    role,
+    lang,
+  );
   const url = role === "voice" ? "https://chatgpt.com/" : playground;
   const provider = role === "voice" ? "ChatGPT" : "AI Studio";
   return (
@@ -445,7 +474,7 @@ function Manual({ role, take, t, apply, lang }) {
       {show && (
         <textarea readOnly onFocus={(e) => e.target.select()} value={prompt} />
       )}
-      {role === "voice" && take.mode === "voice" ? (
+      {role === "voice" && (take.mode === "voice" || take.freeMix) ? (
         <form
           onSubmit={(e) => {
             e.preventDefault();
@@ -480,7 +509,7 @@ function Manual({ role, take, t, apply, lang }) {
 function Grade({ take, t, update }) {
   const [said, setSaid] = useState(""),
     [actual, setActual] = useState("");
-  const duel = take.mode === "duel";
+  const duel = take.mode === "duel" && !take.freeMix;
   if (take.truth)
     return (
       <div className="grade">
@@ -549,6 +578,7 @@ export function Result({
   prefs,
   update,
   analyze,
+  animate,
   phase,
   speak,
   speaking,
@@ -560,13 +590,18 @@ export function Result({
   const role = roles(mode).find((r) => !take[r]);
   const assisted = role && (manual[role] || prefs[role] === "manual");
   const busy = phase === "analysis";
-  const voice = mode === "duel" ? names(take.voice, t) : take.voice;
+  const voice =
+    (mode === "duel" && !take.freeMix) || take.voice === "?"
+      ? names(take.voice, t)
+      : take.voice;
   const reveal = take.reveal || 0;
   const spoken =
-    mode === "duel" && take.voice !== "?"
+    mode === "duel" && !take.freeMix && take.voice !== "?"
       ? t("Ma carte est ", "My card is ") + voice
       : voice;
   const items = roles(mode);
+  const both =
+    take.freeMix && role === "voice" && !take.bluff && prefs.bluff !== "manual";
   return (
     <>
       {items.map((r, i) => (
@@ -645,9 +680,29 @@ export function Result({
                       custom: "HTTP",
                     }[prefs[role]]}
               </p>
-              <button className="btn primary" onClick={() => analyze(role)}>
+              {both && (
+                <p>
+                  {t("Et pari via ", "Plus a bet via ")}
+                  {
+                    {
+                      chatgpt: prefs.model,
+                      openai: "GPT-6.3 Astra",
+                      gemini: "Gemini Decision 2",
+                      google: "Gemini Decision 2",
+                      compatible: config.custom,
+                      custom: "HTTP",
+                    }[prefs.bluff]
+                  }
+                </p>
+              )}
+              <button
+                className="btn primary"
+                onClick={() => analyze(both ? "both" : role)}
+              >
                 <ScanFace />
-                {t("Envoyer pour analyse", "Send for analysis")}
+                {both
+                  ? t("Analyser les deux", "Analyze both")
+                  : t("Envoyer pour analyse", "Send for analysis")}
               </button>
               <button
                 className="textbtn"
@@ -665,10 +720,16 @@ export function Result({
       )}
       {!role && reveal < items.length && (
         <button
+          disabled={phase !== "idle"}
           className="btn primary"
           onClick={() => {
-            update({ reveal: reveal + 1 });
-            if (items[reveal] === "voice" && take.voice !== "?") speak(spoken);
+            const isVoice = items[reveal] === "voice";
+            animate(
+              reveal + 1,
+              isVoice && take.voice !== "?" ? spoken : null,
+              isVoice ? voice : names(take.bluff, t),
+              !isVoice,
+            );
           }}
         >
           <Eye />
@@ -677,10 +738,20 @@ export function Result({
             : t("Révéler le pari", "Reveal the bet")}
         </button>
       )}
-      {reveal === items.length && mode !== "voice" && !full && (
-        <Grade take={take} t={t} update={update} />
-      )}
-      {reveal > 0 && (
+      {reveal === items.length &&
+        mode !== "voice" &&
+        !full &&
+        phase === "idle" && <Grade take={take} t={t} update={update} />}
+      {take.voice &&
+        prefs.voice === "chatgpt" &&
+        !take.truth &&
+        phase === "idle" && (
+          <button className="textbtn muted" onClick={() => analyze("voice")}>
+            <RotateCcw />
+            {t("Relire les lèvres", "Read lips again")}
+          </button>
+        )}
+      {!take.final && reveal > 0 && phase === "idle" && (
         <button
           className="textbtn muted"
           onClick={() => {

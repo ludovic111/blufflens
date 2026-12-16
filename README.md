@@ -1,6 +1,6 @@
 # Blufflens
 
-A local camera game for Windows, macOS and Linux. See what a model can read from a silent clip, play a round of bluff, or try both at once. The interface speaks English and French.
+A camera game for Windows, macOS and Linux with live captions, speech and a take-by-take studio. See what a model can read from a silent clip, play a round of bluff, or try both at once. The interface speaks English and French.
 
 ![Blufflens camera preview with an anonymous point cloud and a lip tracking guide](assets/studio.png)
 
@@ -11,6 +11,24 @@ A local camera game for Windows, macOS and Linux. See what a model can read from
 - **Double play** — Shuffle five truth slips and five bluff slips. Draw one and a playing card off camera. Say “My card is red” or “My card is black” following the slip. Return the card to the shuffled deck. Lock in both guesses, reveal them, and enter the spoken and real colors. Play ten rounds. Each correct guess earns a point on its own scoreboard.
 
 A bluff prediction is a party game. Facial motion cannot establish honesty. Only film consenting participants. Do not use this for identification, surveillance or decisions about people.
+
+## Record and dub
+
+Connect a vision model in Settings. For Double play, select a bluff model too. With a supported local voice installed, press **Record and dub**. Wait for the countdown, mouth one short phrase, then pause for about a second. You can stop manually. The limit is 15 seconds. With one-click dubbing enabled, recording or choosing **Import and dub** sends the silent take or extracted frames to the providers shown in the panel.
+
+The local face tracker estimates the active interval and crop. The ChatGPT reader sees a sequence of up to 80 chronological images, sampled at up to 25 fps. Keep your face close, well lit and steady. Lip reading is ambiguous and two runs can disagree. An unclear response is shown without speaking. A local voice is fitted to the estimated speech interval. The picture may be retimed slightly. This is phrase-level timing, not phoneme alignment. The result plays automatically with captions. Double play adds a guess at the end. You can choose free speech or a ten-round card game.
+
+**Live is available in Bluff only.** Enable the camera and press **Start live**. Mouth motion triggers a face image sequence for each bet. Optional captions send separate mouth images to the lip reader. The microphone remains off. Keep the tab visible. Stop, Escape or hiding the tab ends live analysis. The displayed timing is an estimate from the last movement. When overloaded, the app keeps the latest pending fragment and counts skips.
+
+Each analysis uses the selected provider's quota. For a staged reveal, disable one-click dubbing. You can also transfer any silent clip manually. Original microphone audio is optional and stays local.
+
+## Editing files
+
+Auto-save is on by default on macOS. You can toggle it in Settings on all platforms. Check the footer before you start filming or import a clip. A new folder is created under `~/Movies/Blufflens` on macOS or `~/Videos/Blufflens` elsewhere. A clip may contain sensitive footage. Clearing history leaves saved files on disk.
+
+- For Live, the folder contains the clean camera feed, the rendered stream and an H.264 edit called `montage.mp4`. Speech and bets have separate subtitle files (`voice.srt`, `bluff.srt`) when available. `events.jsonl` includes model sources and timings.
+- A dubbed take includes the original, the silent copy, `final.mp4`, `final-voice.wav`, subtitle files for available results and a local event log. Staged reveals are saved separately.
+- Wait for export to finish before quitting. The app writes live sources in chunks so that a failed conversion leaves the sources available. Keep enough space for the sources and the edit. Browser-only speech can be heard but cannot be captured by the native recorder.
 
 ## Quick start
 
@@ -34,6 +52,13 @@ npm run build
 npm start
 ```
 
+For recorded speech use macOS system voices, Windows System.Speech or Linux eSpeak NG. Install local French or English voices as needed. The macOS app uses `say` by default. To avoid starting a speech process for each line, you can compile the included local renderer once with your Mac's Swift compiler. From the extracted folder, run:
+
+```sh
+cd Blufflens.app/Contents/Resources
+swiftc voice.swift -o voice-worker
+```
+
 The build downloads Google's face landmark model and verifies its SHA-256 digest. The launcher opens a local tab on 127.0.0.1. It exits after about five minutes without a tab heartbeat. Save your clips before reloading or closing. Opening a new server creates a fresh session.
 
 ## Connect a model
@@ -43,8 +68,8 @@ No account or key ships with the app. Manual transfer is the initial mode. Open 
 **Without an API key**
 
 1. Use **Manual transfer** with any assistant accepting videos. Save the silent MP4, copy the prompt, attach the file yourself and enter the reply. For example, use [ChatGPT Work](https://help.openai.com/en/articles/8555545-uploading-files-audio-and-videos-to-chatgpt) or the [Google AI Studio Decisions playground](https://aistudio.google.com/apps/bundled/gemini-decisions-api-playground?fullscreenApplet=true). In the playground use a choice question with the options `truth` and `bluff`.
-2. For an eligible account, select **Continue with ChatGPT**. This uses the [open-source OAuth flow](https://developers.openai.com/siwc/token-sharing-open-source) and your ChatGPT plan or credits. Select a model with client-side video reads, such as GPT-6.3 Astra if available. Access varies by account. If the model rejects video reads or requests no frames, the app reports the failure. You can still transfer a clip manually.
-3. To use an existing Google Cloud CLI account, sign in with `gcloud auth login` and select **Choose AI Studio project** in Settings. Select a suggested AI Studio project or enter an authorized project ID. Selection lasts for this session. Alternatively, configure your own [application default credentials](https://ai.google.dev/gemini-api/docs/oauth) with the Google Cloud CLI and a project that has the Gemini API enabled. Set `BLUFFLENS_GOOGLE_PROJECT` to that project's ID before launch. Selecting this provider sends requests against that project. Confirm your [quota and billing](https://ai.google.dev/gemini-api/docs/pricing#gemini-decision-2) before use.
+2. For an eligible account, select **Continue with ChatGPT**. This uses the [open-source OAuth flow](https://developers.openai.com/siwc/token-sharing-open-source) and your ChatGPT plan or credits. Select a vision model such as GPT-6.3 Astra if available. The ChatGPT connector sends ordered image frames through the Responses API. Access varies by account. You can still transfer a clip manually.
+3. For an existing Google Cloud CLI account, sign in with `gcloud auth login` and select **Choose AI Studio project** in Settings. Select a suggested AI Studio project or enter an authorized project ID. Selection lasts for this session. Alternatively, configure your own [application default credentials](https://ai.google.dev/gemini-api/docs/oauth) with the Google Cloud CLI and a project that has the Gemini API enabled. Set `BLUFFLENS_GOOGLE_PROJECT` to that project's ID before launch. A standard Cloud CLI grant may lack the required OAuth scope. The project selector cannot grant that permission. Selecting this provider sends requests against that project. Confirm your [quota and billing](https://ai.google.dev/gemini-api/docs/pricing#gemini-decision-2) before use.
 
 **Optional API and local adapters**
 
@@ -57,13 +82,13 @@ Set environment variables only in the process that starts the server. Use your o
 | `BLUFFLENS_CHAT_URL`, `BLUFFLENS_CHAT_MODEL` | Full OpenAI-compatible chat completions endpoint and a vision model supporting multiple images. Optional `BLUFFLENS_CHAT_TOKEN`. Sends up to 40 ordered JPEG frames. |
 | `BLUFFLENS_ENDPOINT` | Full custom POST endpoint. Optional `BLUFFLENS_TOKEN` for bearer authentication. See below. |
 
-The custom adapter receives JSON with `role` (voice or bluff), `mode` (voice, bluff or duel), `lang`, `prompt`, and `video` containing `mime` and `base64`. Return JSON such as `{"result":"truth"}`. Use `truth` or `bluff` for the bluff role, `red`, `black` or `?` for the voice role in a duel, and a short sentence otherwise. Video never goes to a fallback provider automatically.
+The custom adapter receives JSON with `role` (voice or bluff), `mode` (voice, bluff or duel), `lang`, `prompt`, and `video` containing `mime` and `base64`. Live requests have `live: true` and an `image` object with `mime: "image/jpeg"` and `base64` in place of `video`. Return JSON such as `{"result":"truth"}`. Use `truth` or `bluff` for the bluff role, `red`, `black` or `?` for the voice role in a Take duel, and a short sentence otherwise. Video never goes to a fallback provider automatically.
 
 ## Recording and privacy
 
 - Record or import MP4, MOV or WebM. Keep takes under 15 seconds and 80 MB. FFmpeg creates an H.264 file without audio, subtitles or original metadata. The optional original audio is for local review.
 - Your browser retains takes in memory in this tab. Download originals, silent copies and the session JSON from the review or history controls. Temporary conversion files are removed after requests. A forced process exit can leave temporary files in the OS temp directory.
-- Face landmarks run locally. On explicit analysis, the selected provider receives silent video or derived frames and a prompt. Its own terms apply. The registration ID and random host ID live in the user's .blufflens directory. ChatGPT tokens stay in process memory. Disconnect in Settings to end the session. Revoke access from ChatGPT to remove the grant.
+- Face landmarks run locally. During live sessions or explicit take analysis, the selected provider receives silent video or derived frames and a prompt. Its own terms apply. The registration ID and random host ID live in the user's .blufflens directory. ChatGPT tokens stay in process memory. Disconnect in Settings to end the session. Revoke access from ChatGPT to remove the grant.
 - Use 1/2/3 for modes, Space to start or stop, F for focus, Escape to cancel. Turn off the microphone in Settings if you only need silent takes. Use a local system voice for playback. If the browser lists no voices, install one or try another browser.
 
 ## Development

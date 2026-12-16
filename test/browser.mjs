@@ -94,6 +94,13 @@ try {
       }
     };
   });
+  await p.route(base + "/status", async (route) => {
+    const json = await (await route.fetch()).json();
+    await route.fulfill({
+      json: { ...json, saveDefault: false, nativeAudio: false },
+    });
+  });
+  await p.emulateMedia({ reducedMotion: "reduce" });
   await p.goto(base);
   await p.waitForSelector("canvas.mask");
   await p.waitForFunction(() => {

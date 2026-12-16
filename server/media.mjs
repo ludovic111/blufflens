@@ -6,13 +6,13 @@ import { join } from "node:path";
 export const limit = 80 * 1024 * 1024;
 export const seconds = 15;
 export class AppError extends Error {}
-export function run(command, args, signal, cap = limit) {
+export function run(command, args, signal, cap = limit, timeout = 35000) {
   return new Promise((resolve, reject) => {
     const proc = spawn(command, args, {
       windowsHide: true,
       stdio: ["ignore", "pipe", "ignore"],
       signal,
-      timeout: 35000,
+      timeout,
     });
     let size = 0;
     const chunks = [];
@@ -205,4 +205,57 @@ export async function readFrames(clip, req) {
   }
   if (!frames.length) throw new AppError("range");
   return frames;
+}
+
+// Dense, chronological sampling gives lip motion priority over room background.
+export function speechFrames(clip, hint) {
+  const { duration, v } = clip;
+  let start = 0,
+    end = duration,
+    crop;
+  if (hint) {
+    const window = hint.split(",").map(Number);
+    const [a, b, x, y, w, h] = window;
+    if (
+      window.length !== 6 ||
+      !window.every(Number.isFinite) ||
+      a < 0 ||
+      b - a < 0.12 ||
+      b > duration + 0.08 ||
+      x < 0 ||
+      y < 0 ||
+      w < 0.02 ||
+      h < 0.02 ||
+      x + w > 1.00001 ||
+      y + h > 1.00001
+    )
+      throw new AppError("crop");
+    const even = (n) => 2 * Math.round(n / 2);
+    const width = even(v.width * w),
+      height = even(v.height * h);
+    crop = {
+      x: Math.min(v.width - width, even(v.width * x)),
+      y: Math.min(v.height - height, even(v.height * y)),
+      width,
+      height,
+    };
+    start = Math.max(0, Math.round(a * 25) / 25);
+    end = Math.min(duration, Math.round(b * 25) / 25);
+  }
+  const width = crop?.width || v.width,
+    height = crop?.height || v.height;
+  const factor = Math.min(1, 512 / Math.max(width, height));
+  const fps = Math.min(25, 80 / (end - start));
+  return {
+    start_seconds: start,
+    end_seconds: end,
+    frames: {
+      fps,
+      crop,
+      size: {
+        width: Math.max(2, Math.round((width * factor) / 2) * 2),
+        height: Math.max(2, Math.round((height * factor) / 2) * 2),
+      },
+    },
+  };
 }
