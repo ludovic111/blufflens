@@ -509,6 +509,22 @@ test("Automatic dubbing isolates a phrase and preserves the order and shape of d
     Math.abs(window[0] - 0.84) < 0.001 && Math.abs(window[1] - 2.96) < 0.001,
   );
   assert.equal(windowFor([], 4, 1280, 720), null);
+  const still = rows.map((p, i) => ({
+    ...p,
+    features: [0.04 + (i % 2) / 100, 0.5, 0.19],
+  }));
+  assert.equal(windowFor(still, 3.44, 1280, 720), null);
+  assert.ok(
+    windowFor(
+      rows.map((p, i) => ({
+        ...p,
+        features: [0.02, i > 20 ? 0.58 : 0.49, 0.15],
+      })),
+      3.44,
+      1280,
+      720,
+    ),
+  );
   const clip = { duration: 3.44, v: { width: 1280, height: 720 } };
   const { frames } = speechFrames(clip, window.join(","));
   assert.equal(frames.fps, 25);

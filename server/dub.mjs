@@ -106,7 +106,7 @@ export async function dub(form, speech, signal) {
     const graph = [
       "[0:v]setpts=(PTS-STARTPTS)*" +
         stretch +
-        ",fps=25,tpad=stop_mode=clone:stop_duration=" +
+        ",fps=25,scale=1280:720:force_original_aspect_ratio=decrease:force_divisible_by=2,setsar=1,pad=1280:720:(ow-iw)/2:(oh-ih)/2,tpad=stop_mode=clone:stop_duration=" +
         (lengthOut + 1) +
         ",trim=duration=" +
         lengthOut +

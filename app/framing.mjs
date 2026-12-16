@@ -6,6 +6,14 @@ const quantile = (xs, q) =>
 export function windowFor(rows, duration, w, h) {
   const valid = rows.filter((f) => f?.features);
   if (valid.length < 4 || valid.length < rows.length * 0.55) return null;
+  // Ignore small landmark jitter on an otherwise still mouth.
+  const movement = (index) => {
+    const values = valid.map((p) => p.features[index]).filter(Number.isFinite);
+    if (values.length < 4) return 0;
+    return quantile(values, 0.96) - quantile(values, 0.04);
+  };
+  if (movement(0) < 0.025 && movement(1) < 0.045 && movement(2) < 0.035)
+    return null;
   const scale = quantile(
     valid.map((p) => p.scale),
     0.5,

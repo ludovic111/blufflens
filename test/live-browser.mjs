@@ -7,6 +7,7 @@ import assert from "node:assert/strict";
 import { Archive } from "../server/archive.mjs";
 import { createApp } from "../server/index.mjs";
 import { run } from "../server/media.mjs";
+import { config } from "../server/providers.mjs";
 
 // A deterministic landmark sequence on a real browser camera stream, no personal media.
 const root = await mkdtemp(join(tmpdir(), "blufflens-live-"));
@@ -23,8 +24,9 @@ const voice = await run("ffmpeg", [
   "pipe:1",
 ]);
 let requests = 0;
+const env = { BLUFFLENS_ENDPOINT: "http://localhost:8765" };
 const server = createApp({
-  env: { BLUFFLENS_ENDPOINT: "http://localhost:8765" },
+  env,
   site: new URL("../dist/site/", import.meta.url),
   archive: new Archive(root),
   speech: {
@@ -111,13 +113,13 @@ try {
       contentType: "text/javascript",
     }),
   );
-  await page.route(origin + "/status", async (route) => {
-    const res = await route.fetch();
-    const json = await res.json();
-    await route.fulfill({
-      json: { ...json, nativeAudio: true, saveDefault: true },
-    });
-  });
+  // Use the actual provider config and deterministic local voice/archive capabilities.
+  // Avoid a second proxied HTTP request on each periodic status refresh.
+  await page.route(origin + "/status", (route) =>
+    route.fulfill({
+      json: { ...config(env), nativeAudio: true, saveDefault: true },
+    }),
+  );
   await page.goto(origin, { waitUntil: "domcontentloaded", timeout: 45000 });
   await page
     .getByText(/Sauvegarde auto/)
@@ -199,10 +201,12 @@ try {
   await waitText("Visage détecté");
   await click("Lancer le direct espace");
   await waitText("Direct · REC");
+  console.log("Bluff live started");
   assert.equal(requests, 0);
   await gesture();
   await page.locator(".lastBet").waitFor();
   await page.locator(".lines b").first().waitFor();
+  console.log("Live predictions and captions received");
   assert.match(await page.locator(".lastBet").innerText(), /Bluff/);
   assert.match(
     await page.locator(".lines b").first().innerText(),
@@ -211,6 +215,7 @@ try {
   await shot("live-bluff");
   await page.waitForTimeout(700);
   await click("Arrêter espace");
+  console.log("Saving live recording");
   await button("Activer la caméra espace").waitFor({ timeout: 60000 });
   const folder = join(
     root,
@@ -225,17 +230,13 @@ try {
   assert.equal(requests, 2);
   console.log("Bluff live, optional captions and independent bets OK");
   await click("01 Lecture labiale");
-  await click("Réglages");
-  await page.getByRole("switch", { name: "Doublage en un clic" }).uncheck();
-  await page.keyboard.press("Escape");
-  const previousTakes = new Set(await readdir(root));
   const blob = await run("ffmpeg", [
     "-v",
     "error",
     "-f",
     "lavfi",
     "-i",
-    "testsrc2=size=320x180:rate=25",
+    "testsrc2=size=180x320:rate=25",
     "-t",
     "0.74",
     "-threads",
@@ -246,6 +247,28 @@ try {
     "webm",
     "pipe:1",
   ]);
+  await page.locator("input[type=file]").setInputFiles({
+    name: "vertical.webm",
+    mimeType: "video/webm",
+    buffer: blob,
+  });
+  await page.waitForFunction(
+    () => document.querySelector("video.playback")?.currentTime > 0,
+    null,
+    { timeout: 60000 },
+  );
+  assert.deepEqual(
+    await page
+      .locator("video.playback")
+      .evaluate((v) => [v.videoWidth, v.videoHeight]),
+    [1280, 720],
+  );
+  await click("Nouvelle prise");
+  console.log("Portrait import, automatic playback and full caption canvas OK");
+  await click("Réglages");
+  await page.getByRole("switch", { name: "Doublage en un clic" }).uncheck();
+  await page.keyboard.press("Escape");
+  const previousTakes = new Set(await readdir(root));
   await page
     .locator("input[type=file]")
     .setInputFiles({ name: "test.webm", mimeType: "video/webm", buffer: blob });

@@ -78,8 +78,8 @@ export const message = (reason, t) => {
       "Autoplay blocked by browser. Your video is ready in the player.",
     ),
     framing: t(
-      "Visage insuffisamment visible. Rapproche-toi, éclaire ta bouche et garde le visage dans le cadre.",
-      "Keep your face visible, bring it closer and light your mouth.",
+      "Mouvements des lèvres difficiles à lire. Rapproche-toi, éclaire ta bouche et articule face à la caméra.",
+      "Lip movement is unclear. Bring your face closer, light your mouth and face the camera.",
     ),
     archive: t(
       "Sauvegarde incomplète. Vérifie les fichiers et l’espace disque.",

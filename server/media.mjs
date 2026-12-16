@@ -182,7 +182,8 @@ export async function readFrames(clip, req) {
       "-c:v",
       "mjpeg",
       "-q:v",
-      "4",
+      // Preserve fine detail at the lip line when sampling the mouth.
+      f.crop ? "2" : "4",
       "pipe:1",
     ],
     signal,

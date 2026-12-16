@@ -39,7 +39,8 @@ export async function inspect(url, signal) {
     const rows = [];
     const duration = v.duration;
     if (!Number.isFinite(duration) || duration > 16) return null;
-    const step = Math.max(0.08, duration / 100);
+    // Inspect every frame on short phrases, including brief lip closures.
+    const step = Math.max(1 / 25, duration / 100);
     for (let i = 0; i * step < duration - 0.015; i++) {
       signal.throwIfAborted();
       const time = i * step;
