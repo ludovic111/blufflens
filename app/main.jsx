@@ -26,6 +26,7 @@ import { Switch, DirectPanel, useDirect } from "./Direct.jsx";
 import { VoiceTrack, revealFilm } from "./production.js";
 import {
   saveTake,
+  cameraTarget,
   api,
   record,
   release,
@@ -327,9 +328,11 @@ function Studio() {
     try {
       if (!navigator.mediaDevices?.getUserMedia) throw Error("camera");
       const video = {
-        width: { ideal: 1280 },
-        height: { ideal: 720 },
-        frameRate: { ideal: 30 },
+        ...cameraTarget(
+          direct,
+          save,
+          navigator.userAgentData?.platform || navigator.platform,
+        ),
         ...(prefs.camera
           ? { deviceId: { exact: prefs.camera } }
           : { facingMode: "user" }),

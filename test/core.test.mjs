@@ -15,6 +15,7 @@ import {
 } from "../server/media.mjs";
 import { score, normalize, roles } from "../app/game.mjs";
 import { createApp } from "../server/index.mjs";
+import { cameraTarget } from "../app/client.js";
 
 export const example = async (length = 0.8) =>
   run("ffmpeg", [
@@ -546,4 +547,17 @@ test("Voice trimming, subtitle onset, tempo and length bounds", () => {
   const slow = timing(3, 0.5, 2, 4);
   assert.ok(slow.tempo <= 2 && slow.length >= slow.finish);
   assert.throws(() => timing(2, 3, 4, 2), /media/);
+});
+
+test("Only saved Windows live streams use the smaller dual recording profile", () => {
+  for (const platform of ["Windows", "Win32", "MacIntel", "Linux x86_64"])
+    for (const live of [true, false])
+      for (const save of [true, false]) {
+        const t = cameraTarget(live, save, platform);
+        const compact = live && save && platform.startsWith("Win");
+        assert.deepEqual(
+          [t.width.ideal, t.height.ideal, t.frameRate.ideal],
+          compact ? [640, 360, 18] : [1280, 720, 30],
+        );
+      }
 });

@@ -47,6 +47,15 @@ export function release(take) {
 }
 export const playground =
   "https://aistudio.google.com/apps/bundled/gemini-decisions-api-playground?fullscreenApplet=true";
+// Recording both live feeds in HD can stall the Windows browser video encoders.
+export function cameraTarget(live, save, platform) {
+  const compact = live && save && /^Win/i.test(platform);
+  return {
+    width: { ideal: compact ? 640 : 1280 },
+    height: { ideal: compact ? 360 : 720 },
+    frameRate: { ideal: compact ? 18 : 30 },
+  };
+}
 export function record(stream, finish, fail) {
   const mimeType = [
     "video/webm;codecs=vp8,opus",

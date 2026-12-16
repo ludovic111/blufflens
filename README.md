@@ -26,6 +26,7 @@ Each analysis uses the selected provider's quota. For a staged reveal, disable o
 
 Auto-save is on by default on macOS. You can toggle it in Settings on all platforms. Check the footer before you start filming or import a clip. A new folder is created under `~/Movies/Blufflens` on macOS or `~/Videos/Blufflens` elsewhere. A clip may contain sensitive footage. Clearing history leaves saved files on disk.
 
+- When auto-save is enabled for Live on Windows, the app requests 640 × 360 at 18 fps to keep both video encoders running. Recorded takes and other desktop platforms request 1280 × 720 at 30 fps.
 - For Live, the folder contains the clean camera feed, the rendered stream and an H.264 edit called `montage.mp4`. Speech and bets have separate subtitle files (`voice.srt`, `bluff.srt`) when available. `events.jsonl` includes model sources and timings.
 - A dubbed take includes the original, the silent copy, `final.mp4`, `final-voice.wav`, subtitle files for available results and a local event log. Staged reveals are saved separately.
 - Wait for export to finish before quitting. The app writes live sources in chunks so that a failed conversion leaves the sources available. Keep enough space for the sources and the edit. Browser-only speech can be heard but cannot be captured by the native recorder.

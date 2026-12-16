@@ -193,24 +193,6 @@ try {
         " one click, pause detection, automatic prediction and playback, MP4 with speech and captions OK",
     );
   }
-  // Exercise both stream sizes in CI. Windows uses the smaller virtual camera
-  // for the two simultaneous video encoders. All dubbed takes run at 720p.
-  if (process.platform === "win32" || process.env.SMALL_CAMERA === "1")
-    await page.evaluate(() => {
-      const camera = navigator.mediaDevices.getUserMedia.bind(
-        navigator.mediaDevices,
-      );
-      navigator.mediaDevices.getUserMedia = (constraints) =>
-        camera({
-          ...constraints,
-          video: {
-            ...constraints.video,
-            width: { exact: 640 },
-            height: { exact: 360 },
-            frameRate: { ideal: 18 },
-          },
-        });
-    });
   await click("02 Bluff");
   await click("Direct");
   await page.getByRole("switch", { name: "Sous-titres IA" }).check();
@@ -222,6 +204,7 @@ try {
     .locator("video")
     .evaluate((v) => [v.videoWidth, v.videoHeight]);
   console.log("Live camera ready", cameraSize);
+  if (process.platform === "win32") assert.deepEqual(cameraSize, [640, 360]);
   await click("Lancer le direct espace");
   await waitText("Direct · REC");
   console.log("Bluff live started");
