@@ -19,8 +19,7 @@ import {
   EyeOff,
 } from "lucide-react";
 import { promptFor, score, roles } from "./game.mjs";
-import { exportSession, playground, download } from "./client.js";
-import { Wave } from "./Wave.jsx";
+import { api, exportSession, playground, download } from "./client.js";
 
 export function Modal({ title, close, children }) {
   const ref = useRef(null);
@@ -52,7 +51,100 @@ export function Modal({ title, close, children }) {
     </dialog>
   );
 }
+function StudioProject({ t, configure, set, config }) {
+  const [state, status] = useState("idle");
+  const [projects, list] = useState([]);
+  const [id, change] = useState("");
+  async function find() {
+    status("busy");
+    try {
+      const data = await api("google-projects");
+      list(data.projects);
+      change(data.projects[0] || "");
+      status("ready");
+    } catch {
+      status("error");
+    }
+  }
+  async function connect(id) {
+    status("busy");
+    try {
+      configure(await api("google-project?id=" + encodeURIComponent(id)));
+      set({ bluff: id ? "google" : "manual" });
+      status("idle");
+    } catch {
+      status("error");
+    }
+  }
+  return (
+    <div className="connect google">
+      <b>Gemini Decision 2</b>
+      <p>
+        {t(
+          "Utilise ton compte gcloud actif. Les requêtes sont imputées au projet choisi. Vérifie les crédits avant tout envoi.",
+          "Use your active gcloud account. Requests count against the selected project. Check your credits before sending.",
+        )}
+      </p>
+      {config.project ? (
+        <>
+          <small>{config.project}</small>
+          <button className="textbtn" onClick={() => connect("")}>
+            {t("Délier le projet", "Unlink project")}
+          </button>
+        </>
+      ) : state === "ready" ? (
+        <>
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              connect(id);
+            }}
+          >
+            <input
+              placeholder={t("Identifiant du projet", "Project ID")}
+              aria-label={t("Identifiant du projet", "Project ID")}
+              value={id}
+              onChange={(e) => change(e.target.value)}
+              list="projects"
+            />
+            <datalist id="projects">
+              {projects.map((item) => (
+                <option key={item} value={item} />
+              ))}
+            </datalist>
+            <button
+              className="icon"
+              title={t("Lier le projet", "Link project")}
+              disabled={!/^[a-z][a-z0-9-]{4,28}[a-z0-9]$/.test(id)}
+            >
+              <Check />
+            </button>
+          </form>
+        </>
+      ) : (
+        <button
+          className="btn secondary"
+          disabled={state === "busy"}
+          onClick={find}
+        >
+          {state === "busy"
+            ? t("Recherche…", "Searching…")
+            : t("Choisir un projet AI Studio", "Choose AI Studio project")}
+        </button>
+      )}
+      {state === "error" && (
+        <p className="warn">
+          {t(
+            "Vérifie que Google Cloud CLI est installé et connecté. Tu peux aussi utiliser le transfert manuel.",
+            "Check your Google Cloud CLI installation and sign-in. Manual transfer is also available.",
+          )}
+        </p>
+      )}
+    </div>
+  );
+}
 export function Settings({
+  configure,
   prefs,
   set,
   config,
@@ -132,6 +224,7 @@ export function Settings({
           </p>
         )}
       </div>
+      <StudioProject {...{ t, configure, set, config }} />
       {["voice", "bluff"].map((role) => (
         <label key={role}>
           {role === "voice"

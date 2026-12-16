@@ -852,6 +852,7 @@ function Studio() {
                 config,
                 t,
                 login,
+                configure,
                 logout: async () => {
                   authPoll.current++;
                   await api("logout");

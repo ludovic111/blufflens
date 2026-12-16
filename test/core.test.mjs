@@ -309,3 +309,25 @@ test("Decision 2, API errors and custom adapters use only muted input", async ()
     assert.equal(comp.result, "truth");
   });
 });
+test("Google project selection filters suggestions and never uses project text as a command", async () => {
+  const { availableProjects, access } = await import("../server/google.mjs");
+  const rows = [
+    { projectId: "another-project" },
+    { projectId: "gen-lang-client-123456" },
+  ];
+  assert.deepEqual(
+    await availableProjects(signal, async () => JSON.stringify(rows)),
+    ["gen-lang-client-123456"],
+  );
+  const cmd = async (args) => {
+    assert.deepEqual(args, ["auth", "print-access-token", "--quiet"]);
+    return "mock";
+  };
+  assert.equal(
+    (await access("gen-lang-client-123456", signal, false, cmd))[
+      "x-goog-user-project"
+    ],
+    "gen-lang-client-123456",
+  );
+  await assert.rejects(access("bad project!", signal, false, cmd), /project/);
+});

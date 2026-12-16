@@ -1,3 +1,4 @@
+import { availableProjects, access } from "./google.mjs";
 import http from "node:http";
 import { spawn } from "node:child_process";
 import { readFile } from "node:fs/promises";
@@ -27,6 +28,7 @@ export function createApp({
   fetcher = fetch,
   idle = false,
 } = {}) {
+  env = { ...env };
   let busy = 0,
     heartbeat = Date.now();
   const nonce = randomBytes(24).toString("base64url");
@@ -96,6 +98,15 @@ export function createApp({
         return send(403, {});
       heartbeat = Date.now();
       if (pathname === "/status") return send(200, config(env, account));
+      if (pathname === "/google-projects") {
+        return send(200, { projects: await availableProjects(signal) });
+      }
+      if (pathname === "/google-project") {
+        const project = p.get("id");
+        if (project) await access(project, signal);
+        env.BLUFFLENS_SELECTED_PROJECT = project || undefined;
+        return send(200, config(env, account));
+      }
       if (pathname === "/login")
         return send(200, {
           url: await account.begin(origin, p.get("new") === "1"),

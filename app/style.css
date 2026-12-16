@@ -1463,3 +1463,10 @@ input:disabled {
     display: none;
   }
 }
+.connect.google {
+  margin: 12px 0;
+  overflow-wrap: anywhere;
+}
+.google .btn {
+  margin-bottom: 0;
+}

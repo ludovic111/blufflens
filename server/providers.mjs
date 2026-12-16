@@ -1,4 +1,5 @@
-import { readFrames, run, AppError } from "./media.mjs";
+import { access } from "./google.mjs";
+import { readFrames, AppError } from "./media.mjs";
 import { normalize, promptFor } from "../app/game.mjs";
 export async function request(fetcher, url, body, headers, signal) {
   const res = await fetcher(url, {
@@ -137,7 +138,8 @@ export async function astra({ clip, prompt, model, token, fetcher = fetch }) {
 export function config(env, account) {
   const enabled = ["manual"];
   if (account?.active) enabled.push("chatgpt");
-  if (env.BLUFFLENS_GOOGLE_PROJECT) enabled.push("google");
+  if (env.BLUFFLENS_GOOGLE_PROJECT || env.BLUFFLENS_SELECTED_PROJECT)
+    enabled.push("google");
   if (env.BLUFFLENS_GEMINI_KEY) enabled.push("gemini");
   if (env.BLUFFLENS_OPENAI_KEY) enabled.push("openai");
   if (env.BLUFFLENS_ENDPOINT) enabled.push("custom");
@@ -148,6 +150,7 @@ export function config(env, account) {
     models: account?.active?.models || [],
     failure: !!account?.failure,
     custom: env.BLUFFLENS_CHAT_MODEL,
+    project: env.BLUFFLENS_SELECTED_PROJECT,
   };
 }
 export async function predict({
@@ -188,29 +191,11 @@ export async function predict({
     const headers =
       provider === "gemini"
         ? { "x-goog-api-key": env.BLUFFLENS_GEMINI_KEY }
-        : {
-            "x-goog-user-project": env.BLUFFLENS_GOOGLE_PROJECT,
-            Authorization:
-              "Bearer " +
-              (
-                await run(
-                  process.platform === "win32" ? "cmd.exe" : "gcloud",
-                  process.platform === "win32"
-                    ? [
-                        "/d",
-                        "/c",
-                        "gcloud.cmd auth application-default print-access-token",
-                      ]
-                    : ["auth", "application-default", "print-access-token"],
-                  clip.signal,
-                  16000,
-                ).catch(() => {
-                  throw new AppError("auth");
-                })
-              )
-                .toString()
-                .trim(),
-          };
+        : await access(
+            env.BLUFFLENS_SELECTED_PROJECT || env.BLUFFLENS_GOOGLE_PROJECT,
+            clip.signal,
+            !env.BLUFFLENS_SELECTED_PROJECT,
+          );
     const payload = {
       model: source,
       input: [
