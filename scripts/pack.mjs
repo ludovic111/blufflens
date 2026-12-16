@@ -20,8 +20,8 @@ await writeFile(
 <key>CFBundleName</key><string>Blufflens</string>
 <key>CFBundleIdentifier</key><string>io.github.ludovic111.blufflens</string>
 <key>CFBundleIconFile</key><string>Blufflens.icns</string>
-<key>CFBundleShortVersionString</key><string>1.2.0</string>
-<key>CFBundleVersion</key><string>3</string>
+<key>CFBundleShortVersionString</key><string>1.3.0</string>
+<key>CFBundleVersion</key><string>4</string>
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>LSUIElement</key><true/>
 </dict></plist>`,

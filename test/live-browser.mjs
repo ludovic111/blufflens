@@ -58,7 +58,16 @@ await browserCase(
     await p.waitForTimeout(1650);
     assert.equal(calls.length, 0);
     await p.evaluate(() => (window.noFace = false));
+    await p.locator(".guide.step0").waitFor();
+    await p.locator(".guide.step1").waitFor();
+    assert.equal(calls.length, 0);
+    await p.locator(".guide.step2").waitFor();
     await p.getByText("Confiance du pari").waitFor();
+    assert.match(calls[0].data.input[1].text, /browInnerUp/);
+    assert.equal(calls[0].data.input[1].type, "text");
+    await p.locator(".evidence summary").click();
+    assert.equal(await p.locator(".distances").count(), 1);
+    await p.locator(".evidence summary").click();
     assert.equal(calls[0].data.input[0].mime_type, "image/jpeg");
     assert.ok((await p.locator(".signalRow polyline").count()) === 6);
     assert.equal(await p.locator(".betRow strong").innerText(), "82%");

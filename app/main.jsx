@@ -22,7 +22,8 @@ import {
 import { Monitor } from "./Monitor.jsx";
 import { BetDetails, Signals } from "./Signals.jsx";
 import { Meter, FaceWindow } from "./face.mjs";
-import { faceCrop, mosaic } from "./motion.mjs";
+import { Calibration, trace, outcome as choice, guidance } from "./profile.mjs";
+import { faceCrop, mosaic, comparison } from "./motion.mjs";
 import { liveFilm } from "./production.js";
 import {
   api,
@@ -46,8 +47,6 @@ const label = (id, t) =>
     gemini: "Gemini Decision 2",
     custom: t("Modèle personnalisé", "Custom model"),
   })[id];
-const choice = (result, t) =>
-  result === "truth" ? t("Vérité", "Truth") : "Bluff";
 const summarize = (r) =>
   r
     ? {
@@ -96,7 +95,8 @@ function App() {
     [stream, setStream] = useState(null),
     [clip, setClip] = useState(null),
     [time, setTime] = useState(0);
-  const [focus, setFocus] = useState(false),
+  const [guide, setGuide] = useState(null),
+    [focus, setFocus] = useState(false),
     [flip, setFlip] = useState(true),
     [reading, setReading] = useState(null);
   const [bets, setBets] = useState([]),
@@ -121,7 +121,8 @@ function App() {
   const busy = ["opening", "saving", "processing"].includes(phase),
     active = ["live", "record"].includes(phase),
     locked = active || busy;
-  const graded = bets.filter((b) => b.actual),
+  const calibrated = live && ["google", "gemini"].includes(provider);
+  const graded = bets.filter((b) => b.actual && b.result !== "uncertain"),
     wins = graded.filter((b) => b.actual === b.result).length;
   const updateCameras = () =>
     navigator.mediaDevices
@@ -225,6 +226,7 @@ function App() {
     resetMeter();
   }
   function clearRound() {
+    setGuide(null);
     if (url.current) URL.revokeObjectURL(url.current);
     url.current = null;
     archive.current = null;
@@ -298,14 +300,20 @@ function App() {
       ?.event({ type: "bet", ...item, start, end: start + duration })
       .catch(() => warn("archive"));
   }
-  function query(s, body) {
+  function query(s, body, order) {
     s.request = performance.now();
     setPending(true);
     const path = s.live ? "live" : "predict";
     return api(
       path +
         "?" +
-        new URLSearchParams({ mode: "bluff", role: "bluff", lang, provider }),
+        new URLSearchParams({
+          mode: "bluff",
+          role: "bluff",
+          lang,
+          provider,
+          ...(order ? { compare: order } : {}),
+        }),
       body,
       s.abort.signal,
     );
@@ -313,11 +321,32 @@ function App() {
   async function liveBet(s, packets, snapshot) {
     s.pending = true;
     try {
-      const image = await mosaic(packets);
-      if (s !== session.current || s.ending) return;
-      const response = await query(s, image);
+      let body, order;
+      if (s.calibration) {
+        // Swap the positions between bets so a fixed row preference
+        // does not systematically favour the same outcome.
+        const refs = s.calibration.refs;
+        order = s.round++ % 2 === 0 ? "ab" : "ba";
+        const rows = [
+          ...(order === "ab" ? refs : refs.slice().reverse()),
+          packets,
+        ];
+        const image = await comparison(rows);
+        const base64 = await new Promise((resolve, reject) => {
+          const reader = new FileReader();
+          reader.onerror = () => reject(Error("media"));
+          reader.onload = () => resolve(reader.result.split(",")[1]);
+          reader.readAsDataURL(image);
+        });
+        body = JSON.stringify({ image: base64, traces: rows.map(trace) });
+      } else body = await mosaic(packets);
       if (s !== session.current || s.ending || s.generation !== s.submitted)
         return;
+      const response = await query(s, body, order);
+      if (s !== session.current || s.ending || s.generation !== s.submitted)
+        return;
+      s.guide = null;
+      setGuide(null);
       addBet(response, s, performance.now(), snapshot);
     } catch (e) {
       if (session.current === s && !s.ending) {
@@ -349,11 +378,23 @@ function App() {
         setBet(null);
       }
       s.window.clear();
+      s.calibration?.reset();
+      s.guide = null;
+      setGuide(null);
       return;
     }
     s.tracked = true;
-    if (s.pending) return;
-    const run = s.window.add(now, faceCrop(el, points), sample);
+    const frame = faceCrop(el, points);
+    if (s.calibration && s.calibration.refs.length < 2) {
+      const c = s.calibration;
+      c.add(now, frame, sample);
+      const step = c.refs.length;
+      const g = { step, progress: c.progress, text: guidance(step, t) };
+      s.guide = g;
+      if (r !== undefined || step === 2) setGuide(g);
+      return;
+    }
+    const run = s.window.add(now, frame, sample, s.pending);
     if (run) {
       s.submitted = s.generation;
       liveBet(s, run.packets, s.reading);
@@ -363,7 +404,9 @@ function App() {
     const s = {
       live: isLive,
       abort: new AbortController(),
-      window: new FaceWindow(),
+      window: new FaceWindow(isLive && calibrated),
+      calibration: isLive && calibrated ? new Calibration() : null,
+      round: 0,
       title: label(provider, t),
       lang,
       generation: 0,
@@ -424,6 +467,7 @@ function App() {
     const s = session.current;
     if (!s || s.ending) return;
     s.ending = true;
+    setGuide(null);
     clearTimeout(s.timer);
     setPending(false);
     if (s.start) setTime(performance.now() - s.start);
@@ -544,6 +588,7 @@ function App() {
     setBet(null);
   }
   function grades(b) {
+    if (b.result === "uncertain") return null;
     return (
       <div className="grades">
         <span>{t("En réalité", "Actual")}</span>
@@ -562,15 +607,18 @@ function App() {
   }
   const manual = provider === "manual";
   const ready = !!stream || !!clip;
-  const noBet = manual
-    ? t("Suivi local", "Local tracking")
-    : pending
-      ? t("Analyse…", "Analyzing…")
-      : phase === "live"
-        ? reading
-          ? t("Observation", "Watching")
-          : t("En attente", "Waiting")
-        : t("En attente", "Standby");
+  const noBet =
+    guide && guide.step < 2
+      ? t("Calibrage", "Calibration") + " " + (guide.step + 1) + "/2"
+      : manual
+        ? t("Suivi local", "Local tracking")
+        : pending
+          ? t("Analyse…", "Analyzing…")
+          : phase === "live"
+            ? reading
+              ? t("Observation", "Watching")
+              : t("En attente", "Waiting")
+            : t("En attente", "Standby");
   return (
     <div className={"app " + (focus ? "focus" : "")}>
       <header>
@@ -639,6 +687,7 @@ function App() {
               view,
               lang,
               reading,
+              guide,
               active,
             }}
             bet={ready && (!stream || active) ? bet : null}
@@ -650,7 +699,9 @@ function App() {
                 <button
                   onClick={() => {
                     session.current.suspended = false;
-                    session.current.window = new FaceWindow();
+                    session.current.window = new FaceWindow(
+                      !!session.current.calibration,
+                    );
                     warn("");
                   }}
                 >
@@ -758,10 +809,15 @@ function App() {
                     "Aperçu local des mouvements. Connecte Gemini dans les réglages pour les paris.",
                     "Local movement preview. Connect Gemini in settings for bets.",
                   )
-                : t(
-                    "Garde ton visage dans le cadre. Tu peux rester silencieux.",
-                    "Keep your face in frame. You can stay silent.",
-                  )
+                : calibrated
+                  ? t(
+                      "Deux exemples de 3 s, puis joue librement. Micro coupé.",
+                      "Two 3-second examples, then play freely. Mic off.",
+                    )
+                  : t(
+                      "Garde ton visage dans le cadre. Tu peux rester silencieux.",
+                      "Keep your face in frame. You can stay silent.",
+                    )
               : t(
                   "15 s maximum · MP4, MOV ou WebM",
                   "15 s max · MP4, MOV or WebM",
@@ -815,15 +871,22 @@ function App() {
                       "Connecte Gemini pour obtenir un pari.",
                       "Connect Gemini to get a bet.",
                     )
-                  : live
-                    ? t(
-                        "Gemini mise sur bluff ou vérité à partir des mouvements du visage.",
-                        "Gemini bets on truth or bluff using facial movement.",
-                      )
-                    : t(
-                        "Un pari sur ta prise, après retrait du son.",
-                        "One bet on your clip, after audio removal.",
-                      )}
+                  : calibrated
+                    ? guide?.step < 2
+                      ? guide.text
+                      : t(
+                          "Gemini compare tes mouvements à tes deux exemples, une vérité et un bluff.",
+                          "Gemini compares your movements to your two examples, a truth and a bluff.",
+                        )
+                    : live
+                      ? t(
+                          "Gemini mise sur bluff ou vérité à partir des mouvements du visage.",
+                          "Gemini bets on truth or bluff using facial movement.",
+                        )
+                      : t(
+                          "Un pari sur ta prise, après retrait du son.",
+                          "One bet on your clip, after audio removal.",
+                        )}
               </p>
             )}
           </section>
@@ -903,8 +966,8 @@ function App() {
                       "Tracking stays local. Launch with BLUFFLENS_GEMINI_KEY or select an existing Google project.",
                     )
                   : t(
-                      "L’analyse démarre à l’enregistrement ou à l’import. Le modèle reçoit des images du visage en direct ou la prise muette. Chaque pari utilise une requête.",
-                      "Analysis starts on recording or import. The model receives a grid of face images in live or a silent clip. Each bet uses one request.",
+                      "L’analyse démarre à l’enregistrement ou à l’import. En direct, Gemini reçoit des images du visage et des mesures de tes deux exemples et de chaque essai. En mode Prise, il reçoit la vidéo muette. Chaque pari utilise une requête.",
+                      "Analysis starts on recording or import. Gemini receives facial crops and measurements of both examples and each new attempt in Live, or the silent video in Clip. Each bet uses one request.",
                     )}
               </p>
               {manual && (
@@ -1005,14 +1068,14 @@ function App() {
               </p>
               <p>
                 {t(
-                  "En direct, Gemini reçoit une grille chronologique du visage après environ 1,4 s. Il refait un pari si ton expression change, au plus une fois toutes les trois secondes. Aucune parole nécessaire.",
-                  "In live, Gemini receives a time-ordered grid of your face after about 1.4 s. It bets again on expression changes at most every three seconds. Speech is optional.",
+                  "Pour le direct avec Gemini, joue une vérité puis un bluff pendant trois secondes chacun. Gemini compare les images et les variations de ton visage à ces exemples A et B. Il refait un pari si ton expression change, au plus une fois toutes les trois secondes.",
+                  "In Live, give Gemini two three-second examples, a truth and a bluff. It compares face crops and measured movements against the two examples labelled A and B. It bets on fresh movement at most every three seconds.",
                 )}
               </p>
               <p>
                 {t(
-                  "La confiance indique le poids donné par Gemini à son choix. Le mouvement qu’il relève est une observation distincte. Aucun mouvement ne prouve un mensonge.",
-                  "Confidence is the weight Gemini assigned to its choice. Its movement observation is separate. No movement proves deception.",
+                  "La confiance indique le poids donné par Gemini à son choix. Sous 55 %, ou si les deux exemples se ressemblent trop, le pari reste indécis. Les écarts comparent les mesures à chaque exemple. Plus le chiffre est petit, plus le mouvement est proche. Aucun mouvement ne prouve un mensonge.",
+                  "Confidence is the weight Gemini assigned to its choice. Below 55% or with indistinct references the game abstains. Smaller distances mean closer movement profiles. No movement proves deception.",
                 )}
               </p>
               <p>

@@ -1,3 +1,4 @@
+import { unpack, compare, matchQuestion } from "./comparison.mjs";
 import { movieDir } from "./archive.mjs";
 import { access } from "./google.mjs";
 import { AppError } from "./media.mjs";
@@ -32,7 +33,7 @@ export function config(env) {
   enabled.push("manual");
   return {
     app: "blufflens",
-    version: "1.2.0",
+    version: "1.3.0",
     enabled,
     saveDefault: process.platform === "darwin",
     movieDir,
@@ -44,12 +45,25 @@ export async function predict({
   clip,
   data,
   live = false,
+  order = null,
   provider,
   lang,
   fetcher = fetch,
 }) {
   if (!config(env).enabled.includes(provider)) throw new AppError("auth");
-  if (live) jpeg(data);
+  let comparison;
+  if (order != null) {
+    if (
+      !live ||
+      !["gemini", "google"].includes(provider) ||
+      !["ab", "ba"].includes(order)
+    )
+      throw new AppError("format");
+    const { image, traces } = unpack(data);
+    jpeg(image);
+    data = image;
+    comparison = compare(traces);
+  } else if (live) jpeg(data);
   let stats = {},
     raw,
     source;
@@ -105,6 +119,7 @@ export async function predict({
           mime_type: live ? "image/jpeg" : "video/mp4",
           data: data.toString("base64"),
         },
+        ...(comparison ? [{ type: "text", text: comparison.text }] : []),
       ],
       questions: {
         ...(!live
@@ -121,24 +136,28 @@ export async function predict({
               },
             }
           : {}),
-        guess: {
-          type: "choice",
-          instructions:
-            (live
-              ? "A silent sequence of face crops arranged in rows, read left to right from the top. "
-              : "Silent face video. ") +
-            "A consenting player is playing a bluffing game. Make a playful bet from changes in expression only. Do not transcribe or interpret speech. If the evidence is ambiguous, keep the options evenly weighted.",
-          criteria: {
-            truth: "The player was asked to tell the truth.",
-            bluff: "The player was asked to bluff.",
-          },
-        },
+        guess: comparison
+          ? matchQuestion
+          : {
+              type: "choice",
+              instructions:
+                (live
+                  ? "A silent sequence of face crops arranged in rows, read left to right from the top. "
+                  : "Silent face video. ") +
+                "A consenting player is playing a bluffing game. Make a playful bet from changes in expression only. Do not transcribe or interpret speech. If the evidence is ambiguous, keep the options evenly weighted.",
+              criteria: {
+                truth: "The player was asked to tell the truth.",
+                bluff: "The player was asked to bluff.",
+              },
+            },
         cue: {
           type: "choice",
           instructions:
-            (live
-              ? "Read the grid of silent frames from left to right, top to bottom. "
-              : "Inspect the silent clip. ") +
+            (comparison
+              ? "Inspect only X, the final row, and its time series. "
+              : live
+                ? "Read the grid of silent frames from left to right, top to bottom. "
+                : "Inspect the silent clip. ") +
             "Independently of the bet, which visible movement changes the most? Ignore identity and speech. Pick steady if nothing stands out.",
           criteria: {
             brows: "Raising or drawing together the eyebrows.",
@@ -150,6 +169,26 @@ export async function predict({
             steady: "No distinct change is visible.",
           },
         },
+        ...(comparison
+          ? {
+              basis: {
+                type: "choice",
+                instructions:
+                  "Which measured region best distinguishes whether X resembles A or B? Check the X vs A / X vs B gap and whether the references differ. Pick unclear when evidence is weak.",
+                criteria: {
+                  brows: "Brow motion",
+                  eyes: "Eyelid motion",
+                  gaze: "Eye orientation",
+                  cheeks: "Cheeks or nose",
+                  smile: "Lip corners",
+                  lips: "Lip shapes",
+                  jaw: "Jaw movement",
+                  head: "Head pose",
+                  unclear: "No distinctive feature",
+                },
+              },
+            }
+          : {}),
       },
     };
     const res = await request(
@@ -159,11 +198,35 @@ export async function predict({
       headers,
       clip.signal,
     );
-    const { guess, cue, visibility } = (await res.json()).answers || {};
+    const { guess, cue, visibility, basis } = (await res.json()).answers || {};
     if (!live && visibility?.choice === "missing") throw new AppError("face");
     raw = guess?.choice;
     const valid = (n) => Number.isFinite(n) && n >= 0 && n <= 1;
-    const probs = guess?.probabilities;
+    let probs = guess?.probabilities;
+    if (comparison) {
+      if (!["a", "b"].includes(raw)) throw new AppError("format");
+      const truth = order[0],
+        bluff = order[1];
+      raw = raw === truth ? "truth" : "bluff";
+      probs = { truth: probs?.[truth], bluff: probs?.[bluff] };
+      const report = comparison.report;
+      const [first, second, target] = report.samples;
+      stats.comparison = {
+        samples:
+          truth === "a" ? [first, second, target] : [second, first, target],
+        channels: report.channels,
+        geometry: report.geometry,
+        separated: report.separated,
+        regions: report.regions.map((r) => ({
+          name: r.name,
+          apart: r.apart,
+          truth: r[truth],
+          bluff: r[bluff],
+        })),
+      };
+      if (report.regions.some((r) => r.name === basis?.choice))
+        stats.basis = basis.choice;
+    }
     if (valid(guess?.confidence)) stats.confidence = guess.confidence;
     if (
       valid(probs?.truth) &&
@@ -177,7 +240,11 @@ export async function predict({
       stats.cue = cue.choice;
   } else throw new AppError("unsupported");
   if (raw !== "truth" && raw !== "bluff") throw new AppError("format");
-  return { result: raw, source, ...stats };
+  if (comparison && !comparison.report.separated) stats.uncertain = "similar";
+  else if (comparison && stats.confidence == null) stats.uncertain = "missing";
+  else if ((stats.probabilities?.[raw] ?? stats.confidence) < 0.55)
+    stats.uncertain = "close";
+  return { result: stats.uncertain ? "uncertain" : raw, source, ...stats };
 }
 function jpeg(data) {
   if (
