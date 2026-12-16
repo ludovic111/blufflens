@@ -1,6 +1,4 @@
-import { dub } from "./dub.mjs";
-import { Archive, json } from "./archive.mjs";
-import { Speech } from "./speech.mjs";
+import { Archive } from "./archive.mjs";
 import { availableProjects, access } from "./google.mjs";
 import http from "node:http";
 import { spawn } from "node:child_process";
@@ -8,10 +6,8 @@ import { readFile } from "node:fs/promises";
 import { extname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { randomBytes } from "node:crypto";
-import { Account } from "./auth.mjs";
 import { AppError, checkMuted, mute, withClip, limit } from "./media.mjs";
 import { predict, config } from "./providers.mjs";
-import { modes, roles } from "../app/game.mjs";
 
 const types = {
   ".html": "text/html; charset=utf-8",
@@ -26,12 +22,10 @@ const types = {
 };
 export function createApp({
   env = process.env,
-  account = new Account(),
   site = new URL("./site/", import.meta.url),
   fetcher = fetch,
   idle = false,
   archive = new Archive(),
-  speech = new Speech(),
 } = {}) {
   env = { ...env };
   let busy = 0,
@@ -50,6 +44,7 @@ export function createApp({
           : body,
       );
     };
+    res.setHeader("Permissions-Policy", "microphone=(), camera=(self)");
     res.setHeader("X-Content-Type-Options", "nosniff");
     res.setHeader("Cache-Control", "no-store");
     res.setHeader("Referrer-Policy", "no-referrer");
@@ -68,21 +63,6 @@ export function createApp({
       writing = false;
     try {
       const { pathname, searchParams: p } = new URL(req.url, origin);
-      if (req.method === "GET" && pathname === "/auth/callback") {
-        const success = await account.finish(p, fetcher).then(
-          () => true,
-          () => false,
-        );
-        return send(
-          success ? 200 : 400,
-          '<!doctype html><meta charset="utf-8"><title>Blufflens</title><link rel="stylesheet" href="/style.css"><main class="auth"><h1>Blufflens</h1><p>' +
-            (success
-              ? "Connexion réussie. Tu peux revenir dans Blufflens. / Connected. Return to Blufflens."
-              : "Connexion incomplète. Reviens dans Blufflens. / Sign-in incomplete. Return to Blufflens.") +
-            "</p></main>",
-          "text/html; charset=utf-8",
-        );
-      }
       if (req.method === "GET") {
         const name = pathname === "/" ? "index.html" : pathname.slice(1);
         if (!/^(wasm\/)?[\w.-]+$/.test(name) || !types[extname(name)])
@@ -104,7 +84,7 @@ export function createApp({
       )
         return send(403, {});
       heartbeat = Date.now();
-      if (pathname === "/status") return send(200, config(env, account));
+      if (pathname === "/status") return send(200, config(env));
       if (pathname === "/google-projects") {
         return send(200, { projects: await availableProjects(signal) });
       }
@@ -112,15 +92,7 @@ export function createApp({
         const project = p.get("id");
         if (project) await access(project, signal);
         env.BLUFFLENS_SELECTED_PROJECT = project || undefined;
-        return send(200, config(env, account));
-      }
-      if (pathname === "/login")
-        return send(200, {
-          url: await account.begin(origin, p.get("new") === "1"),
-        });
-      if (pathname === "/logout") {
-        account.logout();
-        return send(200, {});
+        return send(200, config(env));
       }
       const storing = [
         "/archive/open",
@@ -128,7 +100,7 @@ export function createApp({
         "/archive/event",
         "/archive/finish",
       ].includes(pathname);
-      if (storing || pathname === "/speech") {
+      if (storing) {
         if (writes >= 12) return send(429, { error: "busy" });
         writing = true;
         writes++;
@@ -141,21 +113,13 @@ export function createApp({
           chunks.push(chunk);
         }
         const data = Buffer.concat(chunks);
-        if (storing) {
-          try {
-            return send(200, await archive.route(pathname, p, data));
-          } catch (e) {
-            throw new AppError(e.message === "space" ? "space" : "archive");
-          }
+        try {
+          return send(200, await archive.route(pathname, p, data));
+        } catch (e) {
+          throw new AppError(e.message === "space" ? "space" : "archive");
         }
-        const { text, lang } = json(data);
-        return send(
-          200,
-          await speech.speak(text, lang === "fr" ? "fr" : "en", signal),
-          "audio/wav",
-        );
       }
-      if (!["/mute", "/predict", "/live", "/dub"].includes(pathname))
+      if (!["/mute", "/predict", "/live"].includes(pathname))
         return send(404, {});
       if (busy >= (pathname === "/live" ? 4 : 3))
         return send(429, { error: "busy" });
@@ -171,55 +135,29 @@ export function createApp({
       }
       const data = Buffer.concat(chunks);
       if (!data.length) throw new AppError("media");
-      if (pathname === "/dub") {
-        const form = await new Response(data, {
-          headers: { "Content-Type": req.headers["content-type"] },
-        }).formData();
-        const { movie, timing } = await dub(form, speech, signal);
-        res.setHeader("X-Timing", JSON.stringify(timing));
-        return send(200, movie, "video/mp4");
-      }
       if (pathname === "/mute")
         return send(200, await mute(data, signal), "video/mp4");
-      const mode = p.get("mode"),
-        role = p.get("role");
-      if (!modes.includes(mode) || !roles(mode).includes(role))
-        return send(400, {});
-      if (pathname === "/live")
-        return send(
-          200,
-          await predict({
-            live: true,
-            env,
-            account,
-            mode,
-            role,
-            data,
-            clip: {
-              signal: AbortSignal.any([signal, AbortSignal.timeout(18000)]),
-            },
-            lang: p.get("lang"),
-            model: p.get("model"),
-            provider: p.get("provider"),
-            fetcher,
-          }),
-        );
-      const answer = await withClip(data, signal, async (clip) => {
-        checkMuted(clip);
-        return predict({
+      if (p.get("mode") !== "bluff" || p.get("role") !== "bluff")
+        throw new AppError("unsupported");
+      const live = pathname === "/live";
+      const call = (clip) =>
+        predict({
           env,
-          account,
           clip,
-          framing: p.get("framing"),
           data,
-          mode,
-          role,
+          live,
           lang: p.get("lang"),
-          model: p.get("model"),
           provider: p.get("provider"),
           fetcher,
         });
-      });
+      const answer = live
+        ? await call({
+            signal: AbortSignal.any([signal, AbortSignal.timeout(18000)]),
+          })
+        : await withClip(data, signal, (clip) => {
+            checkMuted(clip);
+            return call(clip);
+          });
       send(200, answer);
     } catch (e) {
       if (!res.destroyed)
@@ -229,7 +167,6 @@ export function createApp({
       if (writing) writes--;
     }
   });
-  server.on("close", () => speech.close());
   if (idle) {
     const timer = setInterval(() => {
       if (!busy && !writes && Date.now() - heartbeat > 300000) server.close();

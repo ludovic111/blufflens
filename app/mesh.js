@@ -78,9 +78,9 @@ export async function portrait(canvas, alive) {
       [78, 82, 13, 312, 308, 317, 14, 87, 78],
     ];
     for (const [i, ids] of features.entries()) {
-      ctx.strokeStyle = i >= 6 ? "#c5fc70" : "#eeeeef";
-      ctx.globalAlpha = i >= 6 ? 0.62 : 0.46;
-      ctx.lineWidth = i >= 6 ? 2.4 : 1.3;
+      ctx.strokeStyle = i < 4 ? "#c5fc70" : "#d0e6de";
+      ctx.globalAlpha = i < 4 ? 0.86 : 0.55;
+      ctx.lineWidth = i < 4 ? 2.6 : 1.6;
       ctx.beginPath();
       ids.forEach((id, j) => ctx[j ? "lineTo" : "moveTo"](...proj(v[id])));
       ctx.stroke();
@@ -88,7 +88,7 @@ export async function portrait(canvas, alive) {
         const [x, y] = proj(v[id]);
         ctx.fillStyle = ctx.strokeStyle;
         ctx.beginPath();
-        ctx.arc(x, y, i >= 6 ? 4 : 3, 0, Math.PI * 2);
+        ctx.arc(x, y, i < 4 ? 4.5 : 3, 0, Math.PI * 2);
         ctx.fill();
       }
     }
@@ -111,59 +111,23 @@ export function mark(c, { x, y, w, h }, light = true) {
   for (const a of [1, -1])
     for (const b of [1, -1]) {
       c.beginPath();
-      c.moveTo((a * w) / 2, b * (h / 2 - 10 * s));
+      c.moveTo((a * w) / 2, b * (h / 2 - 28 * s));
       c.lineTo((a * w) / 2, (b * h) / 2);
-      c.lineTo(a * (w / 2 - 10 * s), (b * h) / 2);
+      c.lineTo(a * (w / 2 - 28 * s), (b * h) / 2);
       c.stroke();
     }
   c.restore();
 }
+export let edges = [];
 export async function tracking() {
   const { FaceLandmarker, FilesetResolver } =
     await import("@mediapipe/tasks-vision");
+  edges = FaceLandmarker.FACE_LANDMARKS_TESSELATION;
   const vision = await FilesetResolver.forVisionTasks("/wasm");
   return FaceLandmarker.createFromOptions(vision, {
     baseOptions: { modelAssetPath: "/face_landmarker.task", delegate: "CPU" },
     runningMode: "VIDEO",
     numFaces: 1,
+    outputFaceBlendshapes: true,
   });
-}
-export function landmarks(ctx, points, mode) {
-  const { width: w, height: h } = ctx.canvas;
-  ctx.clearRect(0, 0, w, h);
-  if (!points?.length) return;
-  const lips = [
-    61, 185, 40, 39, 37, 0, 267, 269, 270, 409, 291, 375, 321, 405, 314, 17, 84,
-    181, 91, 146,
-  ];
-  const ids = mode === "bluff" ? [10, 152, 234, 454] : lips;
-  const xs = ids.map((i) => points[i].x * w),
-    ys = ids.map((i) => points[i].y * h);
-  const minX = Math.min(...xs),
-    maxX = Math.max(...xs),
-    minY = Math.min(...ys),
-    maxY = Math.max(...ys);
-  mark(ctx, {
-    x: (minX + maxX) / 2,
-    y: (minY + maxY) / 2,
-    w: maxX - minX + w * 0.034,
-    h: maxY - minY + h * 0.06,
-  });
-  ctx.fillStyle = "#c5fc70";
-  for (const i of [
-    ...lips,
-    ...(mode === "voice"
-      ? []
-      : [33, 133, 362, 263, 70, 105, 107, 336, 334, 300, 1]),
-  ]) {
-    ctx.beginPath();
-    ctx.arc(
-      points[i].x * w,
-      points[i].y * h,
-      Math.max(1.5, w * 0.0018),
-      0,
-      Math.PI * 2,
-    );
-    ctx.fill();
-  }
 }

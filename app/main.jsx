@@ -1,1372 +1,1073 @@
 import React, { useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import {
-  ArrowRight,
-  Keyboard,
+  History,
+  SlidersHorizontal,
   Video,
   VideoOff,
-  MicOff,
-  Settings2,
-  Download,
-  History,
-  RotateCcw,
-  CircleHelp,
-  Volume2,
   Upload,
+  Download,
+  Radio,
+  Clapperboard,
+  MicOff,
+  ArrowRight,
+  LoaderCircle,
   X,
-  Square,
-  ChevronRight,
-  ShieldCheck,
-  SlidersHorizontal,
+  HardDrive,
+  Info,
+  Check,
+  RotateCcw,
+  Activity,
 } from "lucide-react";
-import { finishTake } from "./auto.js";
-import { Gate, mouth } from "./motion.mjs";
-import { inspect } from "./inspect.js";
-import { Switch, DirectPanel, useDirect } from "./Direct.jsx";
-import { VoiceTrack, revealFilm } from "./production.js";
-import {
-  saveTake,
-  cameraTarget,
-  api,
-  record,
-  release,
-  download,
-  wait,
-  message,
-} from "./client.js";
-import { modes, roles } from "./game.mjs";
 import { Monitor } from "./Monitor.jsx";
-import { HistoryPanel, Modal, Settings, Result } from "./Panels.jsx";
-import { Wave } from "./Wave.jsx";
+import { BetDetails, Signals } from "./Signals.jsx";
+import { Meter, FaceWindow } from "./face.mjs";
+import { faceCrop, mosaic } from "./motion.mjs";
+import { liveFilm } from "./production.js";
+import {
+  api,
+  cameraTarget,
+  download,
+  message,
+  openArchive,
+  record,
+  saveTake,
+  playground,
+} from "./client.js";
 
-const stopTracks = (s) =>
-  s?.getTracks().forEach((track) => {
-    track.onended = null;
-    track.stop();
-  });
-const langAtStart =
-  (new URLSearchParams(location.search).get("lang") === "fr" ? "fr" : null) ||
-  localStorage.getItem("language") ||
-  (/^(fr|en)/.test(navigator.language) ? navigator.language.slice(0, 2) : "en");
-function Studio() {
-  const [lang, setLang] = useState(langAtStart);
-  const t = (fr, en) => (lang === "fr" ? fr : en);
-  const [mode, setMode] = useState("voice"),
-    [phase, setPhase] = useState("idle"),
-    [rows, setRows] = useState([]),
-    [selected, select] = useState(null);
-  const [modal, setModal] = useState(null),
-    [focus, setFocus] = useState(false),
+const localLang =
+  new URLSearchParams(location.search).get("lang") || navigator.language;
+const stopTracks = (s) => s?.getTracks().forEach((track) => track.stop());
+const fmt = (n) => String(n).padStart(2, "0");
+const label = (id, t) =>
+  ({
+    manual: t("Sans modèle", "No model"),
+    google: "Gemini Decision 2 · Cloud",
+    gemini: "Gemini Decision 2",
+    custom: t("Modèle personnalisé", "Custom model"),
+  })[id];
+const choice = (result, t) =>
+  result === "truth" ? t("Vérité", "Truth") : "Bluff";
+const summarize = (r) =>
+  r
+    ? {
+        levels: r.levels,
+        blinks: r.blinks,
+        tilt: r.tilt,
+        landmarks: r.landmarks,
+        channels: r.channels,
+      }
+    : null;
+function Dialog({ title, close, children }) {
+  const ref = useRef();
+  useEffect(() => {
+    const el = ref.current;
+    el.showModal();
+    return () => el.close();
+  }, []);
+  return (
+    <dialog
+      ref={ref}
+      onCancel={close}
+      onClick={(e) => {
+        if (e.target === ref.current) close();
+      }}
+    >
+      <div className="sheet">
+        <div className="split">
+          <h2>{title}</h2>
+          <button className="icon" aria-label="Close" onClick={close}>
+            <X />
+          </button>
+        </div>
+        {children}
+      </div>
+    </dialog>
+  );
+}
+function App() {
+  const [lang, language] = useState(localLang.startsWith("fr") ? "fr" : "en"),
+    t = (fr, en) => (lang === "fr" ? fr : en);
+  const [config, configure] = useState(null),
+    [provider, select] = useState("manual"),
+    [save, autosave] = useState(false);
+  const [phase, setPhase] = useState("idle"),
+    [live, kind] = useState(true),
+    [stream, setStream] = useState(null),
+    [clip, setClip] = useState(null),
+    [time, setTime] = useState(0);
+  const [focus, setFocus] = useState(false),
     [flip, setFlip] = useState(true),
-    [stream, setStream] = useState(null);
-  const [withSound, setSound] = useState(false),
-    [count, setCount] = useState(0),
-    [elapsed, setElapsed] = useState(0);
-  const [notice, setNotice] = useState(""),
-    [authError, setAuthError] = useState(false),
-    [speaking, setSpeaking] = useState(false);
-  const [mixChoice, setMixChoice] = useState(null);
-  const [config, setConfig] = useState({ enabled: ["manual"], models: [] });
-  const [prefs, setPrefs] = useState({
-    tracking: true,
-    mic: false,
-    save: null,
-    automatic: true,
-    liveCaptions: false,
-    delay: 3,
-    voice: "manual",
-    bluff: "manual",
-    speaker: "",
-    camera: "",
-    model: "",
-  });
-  const [voices, setVoices] = useState([]),
-    [devices, setDevices] = useState([]);
-  const file = useRef(null),
-    rec = useRef(null),
-    lock = useRef(false),
-    seq = useRef(0),
-    waitId = useRef(0),
-    request = useRef(null),
-    showVideo = useRef(null),
-    autoSensor = useRef(null),
-    autoGate = useRef(null),
-    revealScreen = useRef(null),
-    replay = useRef(null),
-    revealSeq = useRef(0),
-    interrupt = useRef(null),
-    archives = useRef(new Map());
-  const [saved, markSaved] = useState("");
-  const save = prefs.save ?? config.saveDefault ?? false;
-  const busy = phase !== "idle",
-    recording = phase === "record",
-    isCounting = phase === "count";
-  const take = rows.find((row) => row.number === selected);
-  const set = (patch) => setPrefs((prev) => ({ ...prev, ...patch }));
-  const titles = {
-    voice: t("Lecture labiale", "Lip reading"),
-    bluff: t("Détecteur de bluff", "Bluff detector"),
-    duel: t("Double jeu", "Double play"),
-  };
-  const desc = {
-    voice: t(
-      "Cadre ton visage de près. Articule une phrase courte puis marque une pause.",
-      "Frame your face closely. Mouth a short sentence and pause.",
-    ),
-    bluff: t(
-      "Raconte une vérité ou invente un mensonge. L’IA parie sur ton bluff.",
-      "Tell the truth or make something up. AI bets on your bluff.",
-    ),
-    duel: t(
-      "Cache une carte. Dis « ma carte est rouge » ou « ma carte est noire ». Tu peux bluffer.",
-      "Hide a card. Say “my card is red” or “my card is black”. You can bluff.",
-    ),
-  };
-  const freeMix =
-    mode === "duel" &&
-    (take?.freeMix ?? mixChoice ?? config.enabled.includes("gemini"));
-  const graded = rows.filter((r) => r.mode === mode && r.truth && !r.freeMix);
-  const round =
-    mode === "duel"
-      ? graded.length + 1
-      : rows.filter((r) => r.mode === mode).length + 1;
-  const end = mode === "duel" && !freeMix && graded.length >= 10;
-
-  const videoNumber = take?.number ?? seq.current + 1;
-  const labels = {
-    history: t("Prises", "Takes"),
-    settings: t("Réglages", "Settings"),
-    help: t("Guide du jeu", "How to play"),
-    welcome: "ChatGPT",
-    reset: t("Nouvelle partie", "New game"),
-  };
-  const clock =
-    new Date(elapsed).toISOString().slice(14, 19) +
-    "." +
-    String(Math.floor((elapsed % 1000) / 10)).padStart(2, "0");
-  const error = (reason) => setNotice(message(reason, t));
-  const firstConfig = useRef(true),
-    hasAccount = useRef(false);
-  function configure(c) {
-    const initial = firstConfig.current;
-    firstConfig.current = false;
-    const newLogin = c.enabled.includes("chatgpt") && !hasAccount.current;
-    hasAccount.current = c.enabled.includes("chatgpt");
-    setConfig(c);
-    setPrefs((prev) => {
-      const preferred =
-        c.models.find((m) => m.id === prev.model) ||
-        c.models.find((m) => m.id === "gpt-6.3-astra");
-      return {
-        ...prev,
-        model: preferred?.id || c.models[0]?.id || "",
-        voice:
-          newLogin && prev.voice === "manual"
-            ? "chatgpt"
-            : c.enabled.includes(prev.voice)
-              ? prev.voice
-              : "manual",
-        bluff:
-          initial && c.enabled.includes("gemini")
-            ? "gemini"
-            : c.enabled.includes(prev.bluff)
-              ? prev.bluff
-              : "manual",
-      };
-    });
+    [reading, setReading] = useState(null);
+  const [bets, setBets] = useState([]),
+    [bet, setBet] = useState(null),
+    [pending, setPending] = useState(false),
+    [error, warn] = useState(""),
+    [saved, savedTo] = useState("");
+  const [dialog, show] = useState(""),
+    [cameras, devices] = useState([]),
+    [device, choose] = useState("");
+  const [projects, setProjects] = useState(null);
+  const session = useRef(),
+    cam = useRef(),
+    sensor = useRef(),
+    view = useRef({}),
+    meter = useRef(new Meter()),
+    id = useRef(0),
+    input = useRef(),
+    url = useRef(),
+    archive = useRef(),
+    controls = useRef({});
+  const busy = ["opening", "saving", "processing"].includes(phase),
+    active = ["live", "record"].includes(phase),
+    locked = active || busy;
+  const graded = bets.filter((b) => b.actual),
+    wins = graded.filter((b) => b.actual === b.result).length;
+  const updateCameras = () =>
+    navigator.mediaDevices
+      ?.enumerateDevices()
+      .then((list) =>
+        devices(list.filter((d) => d.kind === "videoinput" && d.deviceId)),
+      )
+      .catch(() => {});
+  function report(e) {
+    warn(
+      e?.name && e.name !== "Error" && e.name !== "TypeError"
+        ? e.name
+        : e?.message || "service",
+    );
   }
-  const refresh = () =>
+  function phaseText() {
+    return {
+      opening: t("Ouverture…", "Starting…"),
+      saving: t("Sauvegarde…", "Saving…"),
+      processing: t("Analyse…", "Analyzing…"),
+    }[phase];
+  }
+  useEffect(() => {
     api("status")
-      .then((c) => {
-        configure(c);
-        return c;
+      .then((data) => {
+        configure(data);
+        select(data.enabled[0]);
+        autosave(data.saveDefault);
       })
-      .catch(() => {
-        error("service");
-      });
-  useEffect(() => {
-    document.documentElement.lang = lang;
-    localStorage.setItem("language", lang);
-  }, [lang]);
-  useEffect(() => {
-    refresh();
-    const timer = setInterval(refresh, 45000);
-    const load = () =>
-      setVoices(
-        window.speechSynthesis?.getVoices().filter((v) => v.localService) || [],
-      );
-    load();
-    window.speechSynthesis?.addEventListener("voiceschanged", load);
+      .catch(report);
+    const beat = setInterval(
+      () => api("status").catch(() => warn("service")),
+      45000,
+    );
+    const tick = setInterval(() => {
+      const s = session.current;
+      if (s?.start && !s.ending) setTime(performance.now() - s.start);
+    }, 200);
+    const key = (e) => {
+      if (
+        document.querySelector("dialog[open]") ||
+        e.repeat ||
+        e.altKey ||
+        e.ctrlKey ||
+        e.metaKey
+      )
+        return;
+      if (e.code === "Escape") {
+        setFocus(false);
+        if (session.current?.live) controls.current.end();
+      }
+      if (
+        e.code === "Space" &&
+        !e.target.closest("button,select,input,a,video")
+      ) {
+        e.preventDefault();
+        controls.current.go();
+      }
+    };
+    const guard = (e) => {
+      if (session.current) {
+        e.preventDefault();
+        e.returnValue = true;
+      }
+    };
+    const hidden = () => {
+      if (document.hidden && session.current?.live) controls.current.end();
+      else if (document.hidden && !session.current && cam.current)
+        closeCamera();
+    };
+    document.addEventListener("visibilitychange", hidden);
+    const leave = () => {
+      session.current?.abort.abort();
+      stopTracks(cam.current);
+    };
+    window.addEventListener("keydown", key);
+    window.addEventListener("beforeunload", guard);
+    window.addEventListener("pagehide", leave);
     return () => {
-      clearInterval(timer);
-      window.speechSynthesis?.removeEventListener("voiceschanged", load);
+      clearInterval(beat);
+      clearInterval(tick);
+      document.removeEventListener("visibilitychange", hidden);
+      window.removeEventListener("keydown", key);
+      window.removeEventListener("beforeunload", guard);
+      window.removeEventListener("pagehide", leave);
+      leave();
     };
   }, []);
   useEffect(() => {
-    const prevent = (e) => {
-      e.preventDefault();
-      e.returnValue = "";
-    };
-    if (rows.length || busy) window.addEventListener("beforeunload", prevent);
-    return () => window.removeEventListener("beforeunload", prevent);
-  }, [busy, rows.length]);
-  const stopVoice = () => {
-    window.speechSynthesis?.cancel();
-    setSpeaking(false);
-  };
-  function speak(text, onstart) {
-    stopVoice();
-    if (!window.speechSynthesis) return error("voice");
-    const voice =
-      voices.find((v) => v.voiceURI === prefs.speaker) ||
-      voices.find((v) => v.lang.startsWith(lang)) ||
-      voices[0];
-    if (!voice) return error("voice");
-    const u = new SpeechSynthesisUtterance(text);
-    u.lang = lang === "fr" ? "fr-FR" : "en-US";
-    u.voice = voice;
-    if (onstart) u.onstart = () => onstart(performance.now(), 0);
-    u.onend = () => setSpeaking(false);
-    u.onerror = (e) => {
-      setSpeaking(false);
-      if (!["interrupted", "canceled"].includes(e.error)) error("voice");
-    };
-    showVideo.current?.pause();
-    setSpeaking(true);
-    speechSynthesis.speak(u);
-  }
-  const d = useDirect({
-    phase,
-    setPhase,
-    lock,
-    prefs,
-    config,
-    stream,
-    closeCamera,
-    stopVoice,
-    speak,
-    error,
-    lang,
-    flip,
-    mode,
-    unlock,
-    setElapsed,
-    setNotice,
-    save,
-    markSaved,
-  });
-  const direct = d.direct && !take;
-  const free = !busy && !take && (!end || direct);
-  const isDirectPhase = ["arming", "live", "saving"].includes(phase);
-  const native = config.nativeAudio;
-  const auto =
-    native &&
-    prefs.automatic &&
-    mode !== "bluff" &&
-    roles(mode).every((role) => prefs[role] !== "manual");
-  autoSensor.current = (video, overlay, points, now) => {
-    if (!autoGate.current || !recording || !video) return;
-    const b = mouth(points, video.videoWidth, video.videoHeight);
-    if (autoGate.current.feed(now, b?.features, null)) stop();
-  };
-  useEffect(() => {
-    if (withSound !== "final" || !take?.final || !showVideo.current) return;
-    const el = showVideo.current;
-    el.play().catch((e) => {
-      if (el === showVideo.current && e.name === "NotAllowedError")
-        error("autoplay");
-    });
-  }, [take?.final, withSound]);
-
-  function warm() {
-    if (native)
-      api(
-        "speech",
-        JSON.stringify({ text: lang === "fr" ? "Prêt" : "Ready", lang }),
-      ).catch(() => {});
+    document.documentElement.lang = lang;
+  }, [lang]);
+  function resetMeter() {
+    meter.current.reset();
+    setReading(null);
   }
   function closeCamera() {
-    stopTracks(stream);
+    const old = cam.current;
+    cam.current = null;
+    stopTracks(old);
     setStream(null);
+    resetMeter();
   }
-  function reset() {
-    stopVoice();
-    setSound(false);
-    select(null);
-    setFocus(false);
-    setElapsed(0);
-    setNotice("");
+  function clearRound() {
+    if (url.current) URL.revokeObjectURL(url.current);
+    url.current = null;
+    archive.current = null;
+    setClip(null);
+    setTime(0);
+    setBet(null);
+    setPending(false);
+    savedTo("");
+    warn("");
+    resetMeter();
   }
-  function choose(m) {
-    if (busy || m === mode) return;
-    reset();
+  function switchKind(next) {
+    if (locked || next === live) return;
     closeCamera();
-    setMode(m);
-    const pending = [...rows]
-      .reverse()
-      .find((r) => r.mode === m && !r.truth && (!r.reveal || m !== "voice"));
-    if (
-      !(m === "bluff" && prefs.bluff === "gemini") &&
-      pending &&
-      !(
-        m === "duel" &&
-        rows.filter((r) => r.mode === "duel" && !r.freeMix && r.truth).length >=
-          10
-      )
-    ) {
-      closeCamera();
-      select(pending.number);
-    }
-  }
-  async function openCamera() {
-    if (lock.current) return;
-    setNotice("");
-    setPhase("opening");
-    warm();
-    lock.current = true;
-    const id = ++waitId.current;
-    try {
-      if (!navigator.mediaDevices?.getUserMedia) throw Error("camera");
-      const video = {
-        ...cameraTarget(
-          direct,
-          save,
-          navigator.userAgentData?.platform || navigator.platform,
-        ),
-        ...(prefs.camera
-          ? { deviceId: { exact: prefs.camera } }
-          : { facingMode: "user" }),
-      };
-      let media;
-      try {
-        media = await navigator.mediaDevices.getUserMedia({
-          video,
-          audio: direct ? false : prefs.mic,
-        });
-      } catch (e) {
-        if (id !== waitId.current) return;
-        if (
-          direct ||
-          !prefs.mic ||
-          (prefs.camera && e.name === "OverconstrainedError")
-        )
-          throw e;
-        media = await navigator.mediaDevices.getUserMedia({
-          video,
-          audio: false,
-        });
-        setNotice(
-          t(
-            "Micro indisponible. La prise sera muette.",
-            "Microphone unavailable. The recording will be silent.",
-          ),
-        );
-      }
-      if (id !== waitId.current) {
-        stopTracks(media);
-        return;
-      }
-      media.getVideoTracks()[0].onended = () => {
-        interrupt.current?.();
-        stopTracks(media);
-        setStream(null);
-        error("recording");
-      };
-      setStream(media);
-      navigator.mediaDevices
-        .enumerateDevices()
-        .then(setDevices)
-        .catch(() => {});
-      return media;
-    } catch (e) {
-      if (id === waitId.current) {
-        error(
-          e.name === "OverconstrainedError"
-            ? "NotFoundError"
-            : e.name === "Error"
-              ? "camera"
-              : e.name,
-        );
-        set({ camera: "" });
-      }
-    } finally {
-      if (id === waitId.current) unlock();
-    }
-  }
-  function unlock() {
-    lock.current = false;
+    clearRound();
+    kind(next);
     setPhase("idle");
   }
-  interrupt.current = cancel;
-  function cancel() {
-    if (isDirectPhase) {
-      if (phase !== "saving") void d.end();
-      return;
-    }
-    if (phase === "reveal") {
-      replay.current?.abort();
-      stopVoice();
-      return;
-    }
-    autoGate.current = null;
-    waitId.current++;
-    request.current?.abort();
-    const r = rec.current;
-    if (r) {
-      r.onstop = null;
-      if (r.state === "recording") r.stop();
-      rec.current = null;
-    }
-    setElapsed(0);
-    unlock();
+  async function camera() {
+    if (cam.current?.active) return cam.current;
+    if (!navigator.mediaDevices?.getUserMedia) throw Error("camera");
+    const video = cameraTarget(live, save, navigator.platform);
+    if (device) video.deviceId = { exact: device };
+    const feed = await navigator.mediaDevices.getUserMedia({
+      video,
+      audio: false,
+    });
+    cam.current = feed;
+    setStream(feed);
+    updateCameras();
+    feed.getVideoTracks()[0].onended = () => {
+      if (cam.current !== feed) return;
+      if (session.current) controls.current.end(Error("recording"));
+      else {
+        closeCamera();
+        warn("camera");
+      }
+    };
+    return feed;
   }
-  async function prepare(blob, oneClick = false) {
-    const id = ++waitId.current;
-    lock.current = true;
-    setPhase("prepare");
-    setNotice("");
-    setFocus(false);
-    rec.current = null;
-    closeCamera();
-    if (blob.size > 80 * 1024 * 1024) {
-      error("length");
-      unlock();
-      return;
-    }
-    const controller = new AbortController();
-    request.current = controller;
+  async function preview() {
+    if (cam.current) return closeCamera();
+    clearRound();
+    setPhase("opening");
     try {
-      const muted = await api("mute", blob, controller.signal);
-      if (id !== waitId.current) return;
-      const row = {
-        number: ++seq.current,
-        mode,
-        freeMix,
-        url: URL.createObjectURL(muted),
-        original: URL.createObjectURL(blob),
-        ext: blob.type.includes("webm")
-          ? "webm"
-          : blob.type.includes("quicktime")
-            ? "mov"
-            : "mp4",
-        reveal: 0,
-      };
-      if (save) {
-        try {
-          const a = await saveTake(row, blob, muted);
-          if (id !== waitId.current) {
-            release(row);
-            return;
-          }
-          archives.current.set(row.number, a);
-          markSaved(a.name);
-        } catch (e) {
-          error(e.message === "space" ? "space" : "archive");
-        }
-      }
-      if (id !== waitId.current) {
-        release(row);
-        return;
-      }
-      if (oneClick) {
-        try {
-          setPhase("framing");
-          const result = await finishTake(
-            row,
-            muted,
-            prefs,
-            lang,
-            controller.signal,
-            archives.current.get(row.number),
-            (p) => {
-              if (waitId.current === id) setPhase(p);
-            },
-          );
-          Object.assign(row, result);
-          if (result.warning) error(result.warning);
-        } catch (e) {
-          if (id === waitId.current) error(e.message);
-        }
-      }
-      if (id !== waitId.current) {
-        release(row);
-        return;
-      }
-      setRows((prev) => [...prev, row]);
-      select(row.number);
-      setSound(row.final ? "final" : false);
+      await camera();
     } catch (e) {
-      if (id === waitId.current) error(e.message);
+      report(e);
     } finally {
-      if (id === waitId.current) unlock();
+      setPhase("idle");
     }
   }
-  function stop() {
-    autoGate.current = null;
-    if (rec.current?.state === "recording") {
-      rec.current.stop();
-      setPhase("prepare");
+  function addBet(data, s, now, snapshot) {
+    const item = {
+      ...data,
+      id: ++id.current,
+      text: choice(data.result, t),
+      ms: Math.max(0, Math.round(now - s.request)),
+      observed: summarize(snapshot),
+    };
+    setBet(item);
+    setBets((old) => [item, ...old]);
+    s.bet = item;
+    s.at = now;
+    s.betExpiry = now + 3000;
+    const start = s.live ? Math.max(0, Math.round(now - s.start)) : 0;
+    const duration = s.live
+      ? 3000
+      : Math.round((view.current.video?.duration || s.duration || 1) * 1000);
+    s.archive
+      ?.event({ type: "bet", ...item, start, end: start + duration })
+      .catch(() => warn("archive"));
+  }
+  function query(s, body) {
+    s.request = performance.now();
+    setPending(true);
+    const path = s.live ? "live" : "predict";
+    return api(
+      path +
+        "?" +
+        new URLSearchParams({ mode: "bluff", role: "bluff", lang, provider }),
+      body,
+      s.abort.signal,
+    );
+  }
+  async function liveBet(s, packets, snapshot) {
+    s.pending = true;
+    try {
+      const image = await mosaic(packets);
+      if (s !== session.current || s.ending) return;
+      const response = await query(s, image);
+      if (s !== session.current || s.ending || s.generation !== s.submitted)
+        return;
+      addBet(response, s, performance.now(), snapshot);
+    } catch (e) {
+      if (session.current === s && !s.ending) {
+        s.suspended = true;
+        report(e);
+      }
+    } finally {
+      s.pending = false;
+      if (session.current === s) setPending(false);
     }
+  }
+  sensor.current = (el, points, now, sample, failed) => {
+    const r = meter.current.add(sample, now);
+    if (r !== undefined) setReading(r);
+    const s = session.current;
+    if (failed) {
+      if (s?.live && !s.ending) controls.current.end(Error("tracking"));
+      else warn("tracking");
+      return;
+    }
+    if (!s || s.ending || !s.start) return;
+    if (r !== undefined) s.reading = r;
+    if (!s.live || provider === "manual" || s.suspended) return;
+    if (!sample) {
+      if (s.tracked) {
+        s.generation++;
+        s.tracked = false;
+        s.bet = null;
+        setBet(null);
+      }
+      s.window.clear();
+      return;
+    }
+    s.tracked = true;
+    if (s.pending) return;
+    const run = s.window.add(now, faceCrop(el, points), sample);
+    if (run) {
+      s.submitted = s.generation;
+      liveBet(s, run.packets, s.reading);
+    }
+  };
+  function newSession(isLive) {
+    const s = {
+      live: isLive,
+      abort: new AbortController(),
+      window: new FaceWindow(),
+      title: label(provider, t),
+      lang,
+      generation: 0,
+    };
+    session.current = s;
+    return s;
   }
   async function start() {
-    if (!free || lock.current) return;
-    if (direct && !d.ready) return setModal("settings");
-    if (!stream && !auto) return openCamera();
-    if (direct) return d.start();
-    const source = stream || (await openCamera());
-    if (!source || !source.active) return;
-    const id = ++waitId.current;
-    lock.current = true;
-    stopVoice();
-    setNotice("");
-    setElapsed(0);
-    for (let n = prefs.delay; n > 0; n--) {
-      setPhase("count");
-      setCount(n);
-      await wait(1000);
-      if (id !== waitId.current) return;
-    }
+    if (!config || locked || session.current) return;
+    clearRound();
+    setPhase("opening");
+    const s = newSession(live);
     try {
-      autoGate.current = auto ? new Gate(14400, 820) : null;
-      rec.current = record(
-        source,
-        (blob) => {
-          if (id === waitId.current) {
-            stopTracks(source);
-            setStream(null);
-            prepare(blob, auto);
-          }
-        },
-        () => {
-          if (id === waitId.current) {
-            stopTracks(source);
-            setStream(null);
-            unlock();
-            error("recording");
-          }
-        },
-      );
-      setPhase("record");
-    } catch {
-      unlock();
-      error("recording");
-    }
-  }
-  useEffect(() => {
-    if (!recording) return;
-    const origin = performance.now();
-    const interval = setInterval(() => {
-      const dt = performance.now() - origin;
-      setElapsed(dt);
-      if (dt >= 14500) stop();
-    }, 40);
-    return () => clearInterval(interval);
-  }, [recording]);
-  async function reveal(index, spoken, text, bluff) {
-    if (lock.current) return;
-    stopVoice();
-    const a = archives.current.get(take.number);
-    if (
-      !a &&
-      !native &&
-      matchMedia("(prefers-reduced-motion: reduce)").matches
-    ) {
-      update({ reveal: index });
-      if (spoken) speak(spoken);
-      return;
-    }
-    lock.current = true;
-    setPhase("reveal");
-    setNotice("");
-    const control = (replay.current = new AbortController());
-    showVideo.current?.pause();
-    setSound(false);
-    let track;
-    const onFail = (e) => error(e.message);
-    try {
-      track = new VoiceTrack(native, lang, speak);
-      await revealFilm({
-        screen: revealScreen.current,
-        row: take,
-        text,
-        spoken,
-        bluff,
-        lang,
-        track,
-        archive: a,
-        file: "reveal-" + ++revealSeq.current,
-        signal: control.signal,
-        onFail,
-      });
-      if (a) markSaved(a.name);
-    } catch (e) {
-      if (!control.signal.aborted) error(e.message);
-    } finally {
-      track?.close();
-      if (!control.signal.aborted) update({ reveal: index });
-      unlock();
-    }
-  }
-  const update = (patch) => {
-    const a = archives.current.get(selected);
-    if (a) {
-      const { url, original, final, ...attrs } = patch;
-      void a.event({ type: "update", ...attrs }).catch(() => error("archive"));
-    }
-    if (patch.reveal > 0) setSound(false);
-    setRows((prev) =>
-      prev.map((r) => (r.number === selected ? { ...r, ...patch } : r)),
-    );
-  };
-  async function analyze(role) {
-    if (lock.current) return;
-    stopVoice();
-    showVideo.current?.pause();
-    const id = ++waitId.current;
-    lock.current = true;
-    setPhase("analysis");
-    setNotice("");
-    const controller = new AbortController();
-    request.current = controller;
-    try {
-      const data = await (await fetch(take.url)).blob();
-      if (take.final && role === "voice") {
-        setPhase("framing");
-        const result = await finishTake(
-          take,
-          data,
-          prefs,
-          lang,
-          controller.signal,
-          archives.current.get(selected),
-          (p) => {
-            if (id === waitId.current) setPhase(p);
-          },
-          ++revealSeq.current,
+      const feed = await camera();
+      if (session.current !== s || s.ending) {
+        closeCamera();
+        return;
+      }
+      if (live && save) s.archive = await openArchive("live");
+      if (session.current !== s || s.ending) return;
+      archive.current = s.archive;
+      s.start = performance.now();
+      if (live) {
+        if (save)
+          s.stopFilm = liveFilm(
+            s.archive,
+            feed,
+            view.current,
+            s,
+            () => controls.current.flip,
+            (e) => controls.current.end(e),
+          );
+        setPhase("live");
+      } else {
+        s.rec = record(
+          feed,
+          (b) => processTake(s, b),
+          () => fail(s, Error("recording")),
         );
-        if (waitId.current !== id) {
-          URL.revokeObjectURL(result.final);
-          return;
-        }
-        URL.revokeObjectURL(take.final);
-        update(result);
-        setSound("final");
-        if (result.warning) error(result.warning);
-        return;
+        s.timer = setTimeout(() => controls.current.end(), 14900);
+        setPhase("record");
       }
-      const roles = role === "both" ? ["voice", "bluff"] : [role];
-      const responses = await Promise.allSettled(
-        roles.map(async (r) => {
-          const query = new URLSearchParams({
-            mode: take.freeMix && r === "voice" ? "voice" : mode,
-            lang,
-            role: r,
-            provider: prefs[r],
-            model: prefs.model,
-          });
-          if (r === "voice" && prefs[r] === "chatgpt") {
-            const framing = await inspect(take.url, controller.signal);
-            if (!framing) throw Error("framing");
-            query.set("framing", framing.join(","));
-          }
-          const answer = await api("predict?" + query, data, controller.signal);
-          if (id === waitId.current)
-            update({
-              [r]: answer.result,
-              [r + "Source"]: answer.source,
-              ...(take.reveal ? { reveal: 0 } : {}),
-            });
-        }),
-      );
-      const failure = responses.find((r) => r.status === "rejected");
-      if (failure) throw failure.reason;
     } catch (e) {
-      if (id === waitId.current) error(e.message);
-    } finally {
-      if (id === waitId.current) unlock();
+      fail(s, e);
     }
   }
-  useEffect(() => {
-    const hidden = () => {
-      if (document.hidden && d.running) void d.end();
-    };
-    document.addEventListener("visibilitychange", hidden);
-    return () => document.removeEventListener("visibilitychange", hidden);
-  });
-  useEffect(() => {
-    const key = (e) => {
-      if (
-        modal ||
-        e.repeat ||
-        e.altKey ||
-        e.metaKey ||
-        e.ctrlKey ||
-        e.target.matches("input,select,textarea,[contenteditable]")
-      )
-        return;
-      if (e.key === "Escape") {
-        if (busy) cancel();
-        else setFocus(false);
-        return;
-      }
-      if (e.code === "Space" && !e.target.closest("button,a,video")) {
-        e.preventDefault();
-        if (d.running) void d.end();
-        else if (recording) stop();
-        else if (free) start();
-      }
-      if (["1", "2", "3"].includes(e.key)) choose(modes[+e.key - 1]);
-      if (e.key === "f" && !take) setFocus((s) => !s);
-    };
-    window.addEventListener("keydown", key);
-    return () => window.removeEventListener("keydown", key);
-  });
-  const authPoll = useRef(0);
-  async function login(newAccount) {
-    const tab = window.open("about:blank", "_blank");
-    if (!tab) {
-      setAuthError(true);
+  function fail(s, e) {
+    if (session.current !== s) return;
+    s.abort.abort();
+    clearTimeout(s.timer);
+    session.current = null;
+    closeCamera();
+    setPending(false);
+    setPhase("idle");
+    report(e);
+  }
+  async function end(e) {
+    const s = session.current;
+    if (!s || s.ending) return;
+    s.ending = true;
+    clearTimeout(s.timer);
+    setPending(false);
+    if (s.start) setTime(performance.now() - s.start);
+    if (!s.live && s.rec?.state === "recording") {
+      if (e) report(e);
+      setPhase("processing");
+      s.rec.stop();
       return;
     }
-    setAuthError(false);
+    s.abort.abort();
+    setPhase("saving");
     try {
-      const { url } = await api("login?new=" + (newAccount ? "1" : "0"));
-      tab.opener = null;
-      tab.location.replace(url);
-      const n = ++authPoll.current;
-      for (let i = 0; i < 150 && authPoll.current === n; i++) {
-        await wait(2000);
-        const c = await refresh();
-        if (!c || authPoll.current !== n || c.failure) break;
-        if (c.models.length) {
-          set({ voice: "chatgpt" });
-          setModal("welcome");
-          return;
-        }
-        if (tab.closed) break;
-      }
-    } catch {
-      tab.close();
-      setAuthError(true);
+      const done = s.stopFilm?.();
+      closeCamera();
+      await done;
+      if (s.archive && s.stopFilm) savedTo(s.archive.name);
+    } catch (err) {
+      report(err);
+    } finally {
+      if (e) report(e);
+      session.current = null;
+      setPhase("idle");
+      setFocus(false);
     }
   }
-  function cleanup(duelOnly = false) {
-    for (const row of rows)
-      if (!duelOnly || (row.mode === "duel" && !row.freeMix)) {
-        release(row);
-        archives.current.delete(row.number);
-      }
-    setRows(duelOnly ? rows.filter((r) => r.mode !== "duel" || r.freeMix) : []);
-    reset();
-    setModal(null);
+  async function analyze(s, body) {
+    if (provider === "manual") return;
+    try {
+      const result = await query(s, body);
+      if (session.current === s)
+        addBet(result, s, performance.now(), s.reading);
+    } catch (e) {
+      report(e);
+    }
   }
-  const currentSource = (role) =>
-    prefs[role] === "chatgpt"
-      ? prefs.model
-      : prefs[role] === "custom"
-        ? "HTTP"
-        : prefs[role] === "compatible"
-          ? config.custom
-          : role === "voice"
-            ? "GPT-6.3 Astra"
-            : "Gemini Decision 2";
-  const modeProviders =
-    direct && mode === "bluff" && d.captions ? ["voice", "bluff"] : roles(mode);
-  const isManual = modeProviders.some((role) => prefs[role] === "manual");
-  const total = (key) => graded.reduce((a, r) => a + r[key], 0);
-  const hideCapture = end && !take && !direct;
-  const nextLabel =
-    auto && !busy
-      ? t("Enregistrer et doubler", "Record and dub")
-      : d.running
-        ? t("Arrêter", "Stop")
-        : phase === "saving"
-          ? t("Export…", "Export…")
-          : direct && !busy && !d.ready
-            ? t("Connecter une IA", "Connect AI")
-            : direct && stream && !busy
-              ? t("Lancer le direct", "Start live")
-              : recording
-                ? t("Arrêter", "Stop")
-                : busy
-                  ? t("Annuler", "Cancel")
-                  : stream
-                    ? t("Enregistrer", "Record")
-                    : t("Activer la caméra", "Enable camera");
+  async function processTake(s, body) {
+    if (session.current !== s) return;
+    if (s.start) s.duration = (performance.now() - s.start) / 1000;
+    clearTimeout(s.timer);
+    s.ending = true;
+    closeCamera();
+    setPhase("processing");
+    try {
+      if (body.size > 80 * 1024 * 1024) throw Error("length");
+      const muted = await api("mute", body, s.abort.signal);
+      url.current = URL.createObjectURL(muted);
+      setClip(url.current);
+      if (save)
+        try {
+          const ext = body.type.includes("webm")
+            ? "webm"
+            : body.type.includes("quicktime")
+              ? "mov"
+              : "mp4";
+          s.archive = await saveTake(
+            { mode: "bluff", number: id.current + 1, ext },
+            body,
+            muted,
+          );
+          archive.current = s.archive;
+          savedTo(s.archive.name);
+        } catch (e) {
+          report(e);
+        }
+      await analyze(s, muted);
+    } catch (e) {
+      report(e);
+    } finally {
+      session.current = null;
+      setPhase("idle");
+      setPending(false);
+    }
+  }
+  async function retry() {
+    if (session.current || !clip) return;
+    warn("");
+    setPhase("processing");
+    const s = newSession(false);
+    s.archive = archive.current;
+    s.reading = reading;
+    try {
+      await analyze(s, await (await fetch(clip)).blob());
+    } catch (e) {
+      report(e);
+    } finally {
+      session.current = null;
+      setPending(false);
+      setPhase("idle");
+    }
+  }
+  function grade(b, actual) {
+    const patch = (item) => (item?.id === b.id ? { ...item, actual } : item);
+    setBet(patch);
+    setBets((old) => old.map(patch));
+    if (bet?.id === b.id)
+      archive.current
+        ?.event({ type: "reveal", id: b.id, actual })
+        .catch(() => warn("archive"));
+  }
+  function go() {
+    if (busy || !config) return;
+    if (active) return end();
+    if (clip) {
+      clearRound();
+      return;
+    }
+    start();
+  }
+  controls.current = { go, end, flip };
+  function settings() {
+    show("settings");
+    updateCameras();
+  }
+  function source(next) {
+    if (locked) return;
+    select(next);
+    warn("");
+    setBet(null);
+  }
+  function grades(b) {
+    return (
+      <div className="grades">
+        <span>{t("En réalité", "Actual")}</span>
+        {["truth", "bluff"].map((r) => (
+          <button
+            key={r}
+            aria-pressed={b.actual === r}
+            onClick={() => grade(b, r)}
+          >
+            {b.actual === r && <Check />}
+            {choice(r, t)}
+          </button>
+        ))}
+      </div>
+    );
+  }
+  const manual = provider === "manual";
+  const ready = !!stream || !!clip;
+  const noBet = manual
+    ? t("Suivi local", "Local tracking")
+    : pending
+      ? t("Analyse…", "Analyzing…")
+      : phase === "live"
+        ? reading
+          ? t("Observation", "Watching")
+          : t("En attente", "Waiting")
+        : t("En attente", "Standby");
   return (
-    <div className={"studio " + (focus ? "focus" : "")}>
+    <div className={"app " + (focus ? "focus" : "")}>
       <header>
-        <div className="brand">
-          <img src="/logo.svg" alt="" />
-          Blufflens
-        </div>
-        <nav
-          aria-label={t("Mode de jeu", "Mode")}
-          style={{ "--tab": modes.indexOf(mode) }}
-        >
-          {modes.map((m, i) => (
-            <button
-              key={m}
-              aria-pressed={mode === m}
-              disabled={busy}
-              onClick={() => choose(m)}
-            >
-              <span>0{i + 1}</span>
-              {
-                [
-                  t("Lecture labiale", "Lip reading"),
-                  t("Bluff", "Bluff"),
-                  t("Double jeu", "Double play"),
-                ][i]
-              }
-            </button>
-          ))}
-        </nav>
-        <div className="actions">
-          <button
-            className="textbtn locale"
-            disabled={busy}
-            onClick={() => {
-              stopVoice();
-              setLang(lang === "fr" ? "en" : "fr");
-              set({ speaker: "" });
-            }}
-          >
-            {lang.toUpperCase()}
-          </button>
-          <button
-            className="icon historyButton"
-            disabled={busy}
-            title={labels.history}
-            onClick={() => setModal("history")}
-          >
-            <History />
-            {rows.length > 0 && <i />}
-          </button>
-          <button
-            className="icon"
-            title={labels.settings}
-            disabled={busy}
-            onClick={() => setModal("settings")}
-          >
-            <Settings2 />
-          </button>
-        </div>
-      </header>
-      <main className="console">
-        <section className="stage">
-          <Monitor
-            {...{
-              stream,
-              take,
-              phase,
-              t,
-              mode,
-              time: clock,
-              trackingOn: direct || auto || prefs.tracking,
-              sensor: direct ? d.sensor : auto ? autoSensor : null,
-              direct,
-              feed: d.status,
-              revealScreen,
-              flip,
-              setFlip,
-              focus,
-              setFocus,
-              withSound,
-              setSound,
-              showVideo,
-              count,
-            }}
-          />
-          <div className={"controls " + (take ? "reviewControls" : "")}>
-            {hideCapture ? (
-              <button className="btn primary" onClick={() => setModal("reset")}>
-                <RotateCcw />
-                {t("Nouvelle partie", "New game")}
-              </button>
-            ) : take ? (
-              <>
-                <button
-                  className="btn secondary"
-                  disabled={busy}
-                  onClick={() => {
-                    stopVoice();
-                    setSound(
-                      withSound === true
-                        ? take.final
-                          ? "final"
-                          : false
-                        : true,
-                    );
-                  }}
-                >
-                  {withSound === true ? <MicOff /> : <Volume2 />}
-                  {withSound === true
-                    ? take.final
-                      ? t("Montage", "Final edit")
-                      : t("Copie muette", "Silent copy")
-                    : t("Original", "Original")}
-                </button>
-                <button className="btn primary" onClick={busy ? cancel : reset}>
-                  {busy
-                    ? t("Annuler", "Cancel")
-                    : end
-                      ? t("Bilan", "Summary")
-                      : t("Nouvelle prise", "New take")}
-                  <ArrowRight />
-                </button>
-                {take.final && (
-                  <button
-                    className="btn secondary"
-                    onClick={() =>
-                      download(take.final, "blufflens-" + take.number + ".mp4")
-                    }
-                  >
-                    <Download />
-                    MP4
-                  </button>
-                )}
-                <button
-                  className="icon"
-                  title={t("Télécharger l’original", "Save original")}
-                  onClick={() =>
-                    download(
-                      take.original,
-                      "take-" + take.number + "." + take.ext,
-                    )
-                  }
-                >
-                  <Download />
-                </button>
-                <button
-                  className="icon"
-                  title={t("Télécharger sans son", "Save muted clip")}
-                  onClick={() =>
-                    download(take.url, "silent-" + take.number + ".mp4")
-                  }
-                >
-                  <MicOff />
-                </button>
-              </>
-            ) : (
-              <>
-                <button
-                  className={
-                    "btn " + (recording || d.running ? "danger" : "primary")
-                  }
-                  disabled={phase === "saving"}
-                  onClick={
-                    recording
-                      ? stop
-                      : d.running
-                        ? () => d.end()
-                        : busy
-                          ? cancel
-                          : start
-                  }
-                >
-                  {recording || d.running ? (
-                    <Square fill="currentColor" />
-                  ) : busy ? (
-                    <X />
-                  ) : stream ? (
-                    <i className="recordicon" />
-                  ) : (
-                    <Video />
-                  )}
-                  {nextLabel}
-                  <kbd>
-                    {busy && !recording && !d.running
-                      ? "esc"
-                      : t("espace", "space")}
-                  </kbd>
-                </button>
-                {!busy && (
-                  <>
-                    {!direct && (
-                      <button
-                        className="btn secondary"
-                        onClick={() => file.current.click()}
-                      >
-                        <Upload />
-                        {auto
-                          ? t("Importer et doubler", "Import and dub")
-                          : t("Importer", "Import")}
-                      </button>
-                    )}
-                    {stream && (
-                      <button
-                        className="icon"
-                        title={t("Couper la caméra", "Close camera")}
-                        onClick={closeCamera}
-                      >
-                        <VideoOff />
-                      </button>
-                    )}
-                  </>
-                )}
-              </>
-            )}
-            <input
-              type="file"
-              ref={file}
-              hidden
-              accept="video/mp4,video/webm,video/quicktime,.mov,.webm,.mp4"
-              onChange={(e) => {
-                const blob = e.target.files[0];
-                e.target.value = "";
-                if (blob && free && !lock.current) prepare(blob, auto);
-              }}
-            />
+        <div className="wrap">
+          <div className="brand">
+            <img src="/logo.svg" alt="" />
+            Blufflens
           </div>
-          {notice && (
-            <div className="notification" role="alert">
-              {notice}
-              <button className="icon" onClick={() => setNotice("")} title="OK">
-                <X />
-              </button>
-            </div>
-          )}
-        </section>
-        <aside className={take ? "activeTake" : ""} key={mode}>
-          <div className="caprow">
-            <span className="caps accent">
-              <i /> {t("Épreuve", "Challenge")} 0{modes.indexOf(mode) + 1}
-            </span>
+          <nav aria-label={t("Capture", "Capture")}>
+            <button
+              disabled={locked}
+              aria-pressed={live}
+              onClick={() => switchKind(true)}
+            >
+              <Radio />
+              {t("Direct", "Live")}
+            </button>
+            <button
+              disabled={locked}
+              aria-pressed={!live}
+              onClick={() => switchKind(false)}
+            >
+              <Clapperboard />
+              {t("Prise", "Clip")}
+            </button>
+          </nav>
+          <div className="tools">
+            <button
+              className="icon lang"
+              disabled={locked}
+              onClick={() => language(lang === "fr" ? "en" : "fr")}
+            >
+              {lang.toUpperCase()}
+            </button>
+            <button
+              className={"icon " + (bets.length ? "dot" : "")}
+              title={t("Historique", "History")}
+              onClick={() => show("history")}
+            >
+              <History />
+            </button>
             <button
               className="icon"
-              title={labels.help}
-              onClick={() => setModal("help")}
-              disabled={busy}
-            >
-              <CircleHelp />
-            </button>
-          </div>
-          <h1>{titles[mode]}</h1>
-          {mode === "bluff" && !take && <Switch {...{ d, busy, t }} />}
-          {mode === "duel" && !direct && !take && (
-            <div className="engine mixType">
-              <button
-                disabled={busy}
-                aria-pressed={freeMix}
-                onClick={() => setMixChoice(true)}
-              >
-                {t("Phrase libre", "Free speech")}
-              </button>
-              <button
-                disabled={busy}
-                aria-pressed={!freeMix}
-                onClick={() => setMixChoice(false)}
-              >
-                {t("Jeu de cartes", "Card game")}
-              </button>
-            </div>
-          )}
-          <p className="subtitle">
-            {direct
-              ? mode === "bluff"
-                ? t(
-                    "Un pari par réponse. Un jeu, pas une preuve de mensonge.",
-                    "A bet per answer. Just a game, never proof of lying.",
-                  )
-                : mode === "duel"
-                  ? t(
-                      "Articule librement. L’IA parle et parie sur ton bluff. C’est un jeu.",
-                      "Speak freely. AI reads your lips and bets on your bluff for fun.",
-                    )
-                  : t(
-                      "Articule face caméra. La voix et les sous-titres suivent tes lèvres.",
-                      "Mouth a phrase. The voice and captions follow your lips.",
-                    )
-              : freeMix
-                ? t(
-                    "Dis une phrase et essaie de bluffer. Les deux modèles voient uniquement la prise muette.",
-                    "Say a phrase and try to bluff. Both models see only the silent take.",
-                  )
-                : desc[mode]}
-          </p>
-          <button
-            className="source"
-            onClick={() => setModal("settings")}
-            disabled={busy}
-          >
-            <span className="dot" />{" "}
-            <span>
-              {[...new Set(modeProviders.map(currentSource))].join(" + ")}
-            </span>
-            <ChevronRight />
-          </button>
-          {auto && !take && (
-            <div className="autoLine">
-              <span className="caps">{t("Doublage auto", "Auto dubbing")}</span>
-              <p>
-                {t(
-                  "Après ta pause, la prise muette part aux modèles indiqués. La vidéo doublée démarre ici.",
-                  "Pause to send the silent take to the listed models. Your dubbed video plays here.",
-                )}
-              </p>
-            </div>
-          )}
-          {direct ? (
-            <DirectPanel {...{ d, t, busy, phase, set }} />
-          ) : take ? (
-            <Result
-              key={selected}
-              {...{
-                take,
-                mode,
-                t,
-                lang,
-                prefs,
-                update,
-                analyze,
-                animate: reveal,
-                full: end && !take.truth,
-                phase,
-                speak,
-                speaking,
-                stopVoice,
-                settings: () => setModal("settings"),
-                config,
-              }}
-            />
-          ) : (
-            <div className="blank">
-              {mode === "voice" || freeMix ? (
-                <Wave active={recording} />
-              ) : mode === "bluff" ? (
-                <div className="gauge">
-                  <span />
-                  {Array.from({ length: 33 }, (_, i) => (
-                    <i key={i} />
-                  ))}
-                </div>
-              ) : (
-                <div className="duelScore">
-                  <div>
-                    {t("Lèvres", "Lips")}
-                    <b>
-                      {total("voicePoint")}
-                      <small>/10</small>
-                    </b>
-                  </div>
-                  <div>
-                    Bluff
-                    <b>
-                      {total("bluffPoint")}
-                      <small>/10</small>
-                    </b>
-                  </div>
-                </div>
-              )}
-              <b>
-                {end
-                  ? t("Partie terminée", "Game complete")
-                  : recording
-                    ? t("Prise en cours", "Recording")
-                    : isCounting
-                      ? t("Prépare-toi", "Get ready")
-                      : mode === "duel" && !freeMix
-                        ? t("Manche ", "Round ") + round + " / 10"
-                        : t("En attente d’une prise", "Waiting for a take")}
-              </b>
-              <p>
-                {mode === "voice"
-                  ? t(
-                      "La phrase apparaîtra ici.",
-                      "The sentence will appear here.",
-                    )
-                  : t(
-                      "Un pari pour le jeu, pas une preuve.",
-                      "A guess for fun, never proof.",
-                    )}
-              </p>
-            </div>
-          )}
-          <div className="panelFoot">
-            <div>
-              <span className="caps">
-                {take
-                  ? t("Prise", "Take")
-                  : isManual
-                    ? t("Transfert", "Transfer")
-                    : t("Connexion", "Connection")}
-              </span>
-              {take
-                ? "#" + String(take.number).padStart(2, "0")
-                : isManual
-                  ? t("Manuel", "Manual")
-                  : t("Directe", "Direct")}
-            </div>
-            <button
-              className="icon"
-              title={labels.settings}
-              disabled={busy}
-              onClick={() => setModal("settings")}
+              title={t("Réglages", "Settings")}
+              onClick={settings}
             >
               <SlidersHorizontal />
             </button>
           </div>
-        </aside>
-      </main>
-      <footer>
-        <div>
-          <ShieldCheck />
-          {save ? (
-            <span title={saved}>
-              {saved
-                ? t("Sauvegardé", "Saved") + " · "
-                : t("Sauvegarde auto", "Auto-save") + " · "}
-              ~/{config.movieDir}/Blufflens
-            </span>
-          ) : (
-            t("En mémoire", "In memory")
-          )}
         </div>
-        <span className="caps">
-          {direct ? (
-            t("Direct · micro coupé", "Live · mic off")
-          ) : (
-            <>
-              {t("prise", "take")} {String(videoNumber).padStart(2, "0")} <i />{" "}
-              15 s max
-            </>
-          )}
-        </span>
-        <button
-          className="textbtn"
-          onClick={() => setModal("help")}
-          disabled={busy}
-        >
-          <Keyboard />
-          {t("Raccourcis", "Shortcuts")}
-        </button>
-      </footer>
-      {modal && (
-        <Modal title={labels[modal]} close={() => setModal(null)}>
-          {modal === "settings" && (
-            <Settings
-              {...{
-                prefs,
-                set,
-                config,
-                t,
-                login,
-                configure,
-                logout: async () => {
-                  authPoll.current++;
-                  await api("logout");
-                  await refresh();
-                },
-                devices,
-                voices,
-                error: authError,
-                locked: !!stream,
-              }}
-            />
-          )}
-          {modal === "history" && (
-            <HistoryPanel
-              {...{
-                rows,
-                t,
-                titles,
-                restore: (row) => {
-                  reset();
-                  closeCamera();
-                  setMode(row.mode);
-                  select(row.number);
-                  if (row.final) setSound("final");
-                  setModal(null);
-                },
-                clear: () => cleanup(),
-              }}
-            />
-          )}
-          {modal === "welcome" && (
-            <>
-              <p>
-                {t(
-                  "Les analyses éligibles utilisent ton forfait ChatGPT ou tes crédits. Gère cet accès dans les paramètres ChatGPT.",
-                  "Eligible analyses use your ChatGPT plan or credits. Manage access in ChatGPT settings.",
-                )}
-              </p>
+      </header>
+      <main className="wrap">
+        <div className="studio">
+          <Monitor
+            {...{
+              stream,
+              clip,
+              phase,
+              t,
+              time,
+              flip,
+              setFlip,
+              focus,
+              setFocus,
+              sensor,
+              view,
+              lang,
+              reading,
+              active,
+            }}
+            bet={ready && (!stream || active) ? bet : null}
+          />
+          {error && (
+            <div className="notice" role="alert">
+              {message(error, t)}
+              {session.current?.suspended && (
+                <button
+                  onClick={() => {
+                    session.current.suspended = false;
+                    session.current.window = new FaceWindow();
+                    warn("");
+                  }}
+                >
+                  {t("Relancer", "Retry")}
+                </button>
+              )}
               <button
-                className="btn primary"
-                onClick={() => setModal("settings")}
+                aria-label="Close"
+                onClick={() => {
+                  if (session.current?.suspended) end();
+                  warn("");
+                }}
               >
-                OK
+                <X />
               </button>
-            </>
-          )}
-          {modal === "reset" && (
-            <>
-              <p>
-                {t(
-                  "Les dix manches et leurs clips seront retirés de la session. Sauvegarde tes prises avant de continuer.",
-                  "This clears the ten rounds and their clips. Save your takes first.",
-                )}
-              </p>
-              <button className="btn primary" onClick={() => cleanup(true)}>
-                {labels.reset}
-              </button>
-            </>
-          )}
-          {modal === "help" && (
-            <div className="guide">
-              <p>
-                {t(
-                  "Filme une prise de 1 à 15 secondes ou importe un MP4, MOV ou WebM. Le son original reste sur ton appareil. La copie sans son part vers le modèle uniquement quand tu le demandes.",
-                  "Record 1–15 seconds or import an MP4, MOV or WebM. Original audio stays on this device. Only the silent copy is shared when you request it.",
-                )}
-              </p>
-              <h3>{t("Doublage et bluff", "Dubbing and bluff")}</h3>
-              <p>
-                {t(
-                  "En lecture et en double jeu, clique sur Enregistrer et doubler. Articule après le compte à rebours et marque une pause. Le direct est réservé au bluff, sans micro.",
-                  "For lip reading and double play, click Record and dub. Mouth a line after the countdown, then pause. Live is available only in Bluff, with the mic off.",
-                )}
-              </p>
-              <p>
-                {t(
-                  "Garde l’onglet visible. Attends la fin de la voix avant d’arrêter. Le délai affiché estime le temps entre le dernier mouvement détecté et la lecture du son.",
-                  "Keep this tab visible. Wait for the voice before stopping. Latency estimates time from the last detected movement to audio playback.",
-                )}
-              </p>
-              <h3>{t("Double jeu", "Double play")}</h3>
-              <p>
-                {t(
-                  "Mélange cinq papiers « vérité » et cinq « bluff ». Tire un papier et une carte avant chaque prise. Remets la carte dans le jeu. Prononce la couleur selon ta consigne. Une fois les paris révélés, indique la couleur annoncée puis la vraie. Chaque modèle marque un point par bonne réponse.",
-                  "Shuffle five truth and five bluff slips. Draw a slip and a card before each take. Return the card to the deck. State a color according to the slip. After the reveal, enter the spoken color and the actual one. Each correct guess earns one point.",
-                )}
-              </p>
-              <p>
-                {t(
-                  "Les repères de visage ne sont pas une mesure de sincérité. Si la sauvegarde est activée, les fichiers restent sur disque après fermeture.",
-                  "The face overlay does not measure honesty. With auto-save enabled, files remain on disk when you close this tab.",
-                )}
-              </p>
-              {["1 2 3", t("espace", "space"), "F", "Esc"].map((k, i) => (
-                <div key={i}>
-                  <kbd>{k}</kbd>
-                  {
-                    [
-                      t("Choisir une épreuve", "Choose challenge"),
-                      t("Caméra · démarrer · arrêter", "Camera · start · stop"),
-                      t("Mode plateau", "Focus view"),
-                      t(
-                        "Annuler · quitter le mode plateau",
-                        "Cancel · exit focus",
-                      ),
-                    ][i]
-                  }
-                </div>
-              ))}
             </div>
           )}
-        </Modal>
+          <div className="controls">
+            {clip && (
+              <button
+                className="secondary"
+                onClick={() =>
+                  download(clip, "blufflens-" + Date.now() + ".mp4")
+                }
+              >
+                <Download />
+                MP4
+              </button>
+            )}
+            <button
+              className={"primary " + (active ? "stop" : "")}
+              disabled={busy || !config}
+              onClick={go}
+            >
+              {busy ? (
+                <LoaderCircle className="spin" />
+              ) : clip ? (
+                <ArrowRight />
+              ) : (
+                <i />
+              )}
+              {busy
+                ? phaseText()
+                : active
+                  ? live
+                    ? t("Arrêter le direct", "End live")
+                    : t("Terminer la prise", "Finish clip")
+                  : clip
+                    ? t("Nouvelle prise", "New clip")
+                    : live
+                      ? t("Lancer le direct", "Start live")
+                      : t("Enregistrer", "Record")}
+              {!busy && !clip && <kbd>{t("Espace", "Space")}</kbd>}
+            </button>
+            {!active && !clip && (
+              <button
+                className="icon secondary"
+                disabled={busy}
+                title={
+                  stream
+                    ? t("Couper la caméra", "Close camera")
+                    : t("Aperçu caméra", "Camera preview")
+                }
+                onClick={preview}
+              >
+                {stream ? <VideoOff /> : <Video />}
+              </button>
+            )}
+            {!live && !clip && !locked && (
+              <>
+                <button
+                  className="icon secondary"
+                  title={t("Importer une vidéo", "Import video")}
+                  onClick={() => input.current.click()}
+                >
+                  <Upload />
+                </button>
+                <input
+                  hidden
+                  type="file"
+                  ref={input}
+                  accept=".mov,.mp4,.webm,video/mp4,video/webm,video/quicktime"
+                  onChange={(e) => {
+                    const file = e.target.files[0];
+                    e.target.value = "";
+                    if (file && !session.current) {
+                      clearRound();
+                      processTake(newSession(false), file);
+                    }
+                  }}
+                />
+              </>
+            )}
+            {clip && !busy && !manual && !bet && (
+              <button className="secondary" onClick={retry}>
+                <RotateCcw />
+                {t("Analyser", "Analyze")}
+              </button>
+            )}
+          </div>
+          <div className="under">
+            {live
+              ? manual
+                ? t(
+                    "Aperçu local des mouvements. Connecte Gemini dans les réglages pour les paris.",
+                    "Local movement preview. Connect Gemini in settings for bets.",
+                  )
+                : t(
+                    "Garde ton visage dans le cadre. Tu peux rester silencieux.",
+                    "Keep your face in frame. You can stay silent.",
+                  )
+              : t(
+                  "15 s maximum · MP4, MOV ou WebM",
+                  "15 s max · MP4, MOV or WebM",
+                )}
+          </div>
+        </div>
+        <aside>
+          <div className="split heading">
+            <h1>{t("Détecteur de bluff", "Bluff detector")}</h1>
+            <button
+              className="icon"
+              title={t("Comment ça marche ?", "How does it work?")}
+              onClick={() => show("info")}
+            >
+              <Info />
+            </button>
+          </div>
+          <button className="source" onClick={settings}>
+            <i className={config && !manual ? "green" : ""} />
+            {config ? label(provider, t) : "…"}
+            <SlidersHorizontal />
+          </button>
+          <section className={"verdict " + (bet?.result || "")}>
+            <div className="split caps">
+              <span>
+                <Activity />
+                {t("Dernier pari", "Latest bet")}
+              </span>
+              <span>
+                {pending ? (
+                  <LoaderCircle className="spin" />
+                ) : bet ? (
+                  "#" + fmt(bet.id) + " · " + bet.ms + " ms"
+                ) : (
+                  "—"
+                )}
+              </span>
+            </div>
+            <div className="outcome" aria-live="polite" key={bet?.id || 0}>
+              {bet ? choice(bet.result, t) : noBet}
+            </div>
+            {bet ? (
+              <>
+                <BetDetails stats={bet} t={t} />
+                {grades(bet)}
+              </>
+            ) : (
+              <p>
+                {manual
+                  ? t(
+                      "Connecte Gemini pour obtenir un pari.",
+                      "Connect Gemini to get a bet.",
+                    )
+                  : live
+                    ? t(
+                        "Gemini mise sur bluff ou vérité à partir des mouvements du visage.",
+                        "Gemini bets on truth or bluff using facial movement.",
+                      )
+                    : t(
+                        "Un pari sur ta prise, après retrait du son.",
+                        "One bet on your clip, after audio removal.",
+                      )}
+              </p>
+            )}
+          </section>
+          <Signals reading={reading} t={t} />
+          <button className="score split" onClick={() => show("history")}>
+            <span>
+              <History />
+              {bets.length}{" "}
+              {t(
+                bets.length === 1 ? "pari" : "paris",
+                bets.length === 1 ? "bet" : "bets",
+              )}
+            </span>
+            <span>
+              {graded.length
+                ? wins + "/" + graded.length + " " + t("réussis", "correct")
+                : t("Historique", "History")}{" "}
+              <ArrowRight />
+            </span>
+          </button>
+        </aside>
+      </main>
+      <footer className="wrap">
+        <span title={saved}>
+          <HardDrive />
+          {save
+            ? (saved
+                ? t("Sauvegardé", "Saved")
+                : t("Sauvegarde auto", "Auto-save")) +
+              " · ~/" +
+              (config?.movieDir || "Videos") +
+              "/Blufflens"
+            : t("Sauvegarde désactivée", "Auto-save off")}
+        </span>
+        <button onClick={() => show("info")}>
+          {t(
+            "Un jeu, pas une preuve de mensonge.",
+            "A game, not proof of deception.",
+          )}
+        </button>
+        <span>
+          <MicOff />
+          {t("Micro coupé", "Mic off")}
+        </span>
+      </footer>
+      {dialog && (
+        <Dialog
+          title={
+            {
+              settings: t("Réglages", "Settings"),
+              history: t("Historique", "History"),
+              info: t("Lire le tableau", "Reading the panel"),
+            }[dialog]
+          }
+          close={() => show("")}
+        >
+          {dialog === "settings" && (
+            <>
+              <label>
+                {t("Source des paris", "Bet source")}
+                <select
+                  value={provider}
+                  disabled={locked}
+                  onChange={(e) => source(e.target.value)}
+                >
+                  {config?.enabled.map((k) => (
+                    <option key={k} value={k}>
+                      {label(k, t)}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <p>
+                {manual
+                  ? t(
+                      "Le suivi reste local. Lance l’app avec BLUFFLENS_GEMINI_KEY ou sélectionne un projet Google déjà configuré.",
+                      "Tracking stays local. Launch with BLUFFLENS_GEMINI_KEY or select an existing Google project.",
+                    )
+                  : t(
+                      "L’analyse démarre à l’enregistrement ou à l’import. Le modèle reçoit des images du visage en direct ou la prise muette. Chaque pari utilise une requête.",
+                      "Analysis starts on recording or import. The model receives a grid of face images in live or a silent clip. Each bet uses one request.",
+                    )}
+              </p>
+              {manual && (
+                <>
+                  <a href={playground} target="_blank" rel="noreferrer">
+                    Gemini Decision 2 ↗
+                  </a>
+                  <button
+                    disabled={locked}
+                    className="secondary"
+                    onClick={async () => {
+                      try {
+                        setProjects((await api("google-projects")).projects);
+                      } catch {
+                        setProjects([]);
+                      }
+                    }}
+                  >
+                    {t("Projets Google locaux", "Local Google projects")}
+                  </button>
+                  {projects?.length === 0 && (
+                    <p>
+                      {t(
+                        "Aucun projet disponible via gcloud.",
+                        "No project available through gcloud.",
+                      )}
+                    </p>
+                  )}
+                  {projects?.map((p) => (
+                    <button
+                      key={p}
+                      className="secondary"
+                      disabled={locked}
+                      onClick={async () => {
+                        try {
+                          configure(
+                            await api(
+                              "google-project?id=" + encodeURIComponent(p),
+                            ),
+                          );
+                          source("google");
+                        } catch (e) {
+                          report(e);
+                          show("");
+                        }
+                      }}
+                    >
+                      {p}
+                    </button>
+                  ))}
+                </>
+              )}
+              <label>
+                {t("Caméra", "Camera")}
+                <select
+                  disabled={locked}
+                  value={device}
+                  onChange={(e) => {
+                    closeCamera();
+                    choose(e.target.value);
+                  }}
+                >
+                  <option value="">{t("Par défaut", "Default")}</option>
+                  {cameras.map((d, i) => (
+                    <option key={d.deviceId} value={d.deviceId}>
+                      {d.label || "Camera " + (i + 1)}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label className="check">
+                <input
+                  type="checkbox"
+                  checked={save}
+                  disabled={locked}
+                  onChange={(e) => {
+                    if (stream) closeCamera();
+                    autosave(e.target.checked);
+                  }}
+                />
+                {t("Sauvegarde automatique", "Auto-save")}
+              </label>
+              <p>
+                {t(
+                  "Les directs et les prises restent sur cet ordinateur. La copie originale d’un fichier importé peut contenir du son.",
+                  "Live recordings and takes are saved on this computer. Imported originals may contain audio.",
+                )}
+              </p>
+            </>
+          )}
+          {dialog === "info" && (
+            <>
+              <p>
+                {t(
+                  "La caméra suit les points du visage sur ton appareil. Les six courbes affichent sur cinq secondes l’intensité estimée de plusieurs expressions, de 0 à 100. Elles ne mesurent pas directement les muscles.",
+                  "Your device tracks facial points. Each five-second trace shows the strongest estimated expression in a region, from 0 to 100. These are not muscle measurements.",
+                )}
+              </p>
+              <p>
+                {t(
+                  "En direct, Gemini reçoit une grille chronologique du visage après environ 1,4 s. Il refait un pari si ton expression change, au plus une fois toutes les trois secondes. Aucune parole nécessaire.",
+                  "In live, Gemini receives a time-ordered grid of your face after about 1.4 s. It bets again on expression changes at most every three seconds. Speech is optional.",
+                )}
+              </p>
+              <p>
+                {t(
+                  "La confiance indique le poids donné par Gemini à son choix. Le mouvement qu’il relève est une observation distincte. Aucun mouvement ne prouve un mensonge.",
+                  "Confidence is the weight Gemini assigned to its choice. Its movement observation is separate. No movement proves deception.",
+                )}
+              </p>
+              <p>
+                {t(
+                  "Indique si tu bluffais pour compter les bonnes réponses. Joue avec des personnes consentantes.",
+                  "Reveal your actual answer to score each bet. Play with consenting participants.",
+                )}
+              </p>
+            </>
+          )}
+          {dialog === "history" && (
+            <>
+              {!bets.length ? (
+                <p>{t("Aucun pari pour le moment.", "No bets yet.")}</p>
+              ) : (
+                <>
+                  <div className="split">
+                    <span>
+                      {wins} / {graded.length} {t("réussis", "correct")}
+                    </span>
+                    <button
+                      className="secondary"
+                      onClick={() => {
+                        const u = URL.createObjectURL(
+                          new Blob([JSON.stringify(bets, null, 2)], {
+                            type: "application/json",
+                          }),
+                        );
+                        download(u, "blufflens.json");
+                        setTimeout(() => URL.revokeObjectURL(u), 15000);
+                      }}
+                    >
+                      <Download />
+                      JSON
+                    </button>
+                  </div>
+                  {bets.map((b) => (
+                    <section className={"log " + b.result} key={b.id}>
+                      <div className="split">
+                        <b>
+                          #{fmt(b.id)} · {choice(b.result, t)}
+                        </b>
+                        <small>{b.ms} ms</small>
+                      </div>
+                      <BetDetails stats={b} t={t} />
+                      {grades(b)}
+                    </section>
+                  ))}
+                </>
+              )}
+            </>
+          )}
+        </Dialog>
       )}
     </div>
   );
 }
-createRoot(document.querySelector("#root")).render(<Studio />);
+createRoot(document.querySelector("#root")).render(<App />);

@@ -5,101 +5,93 @@ import {
   Maximize,
   Minimize,
   FlipHorizontal2,
+  Radio,
   Video,
   VideoOff,
-  AudioLines,
 } from "lucide-react";
-import { portrait, mark, tracking, landmarks } from "./mesh.js";
+import { faceOverlay } from "./faceOverlay.js";
+import { measure } from "./face.mjs";
+import { portrait, mark, tracking, edges } from "./mesh.js";
 
-function Mask({ mode }) {
-  const ref = useRef(null);
+function Mask() {
+  const canvas = useRef();
   useEffect(() => {
-    const canvas = ref.current;
     let active = true;
-    portrait(canvas, () => active)
+    const el = canvas.current;
+    portrait(el, () => active)
       .then((paint) => {
         if (!active) return;
-        const ctx = canvas.getContext("2d");
-        const bounds = paint(-0.39);
-        if (mode !== "bluff") mark(ctx, bounds);
-        if (mode !== "voice")
-          mark(
-            ctx,
-            {
-              x: canvas.width * 0.52,
-              y: canvas.height * 0.505,
-              w: canvas.height * 0.701,
-              h: canvas.height * 0.87,
-            },
-            mode === "bluff",
-          );
+        paint(-0.37);
+        mark(el.getContext("2d"), { x: 550, y: 550, w: 790, h: 939 });
       })
       .catch(() => {});
     return () => {
       active = false;
     };
-  }, [mode]);
+  }, []);
   return (
-    <canvas
-      aria-hidden="true"
-      className="mask"
-      ref={ref}
-      width="1100"
-      height="1100"
-    />
+    <div className="idleArt" aria-hidden="true">
+      <div className="axis"></div>
+      <canvas className="mask" ref={canvas} width={1100} height={1100} />
+      <div className="laser" />
+    </div>
   );
+}
+export function clock(ms) {
+  const s = Math.max(0, Math.floor(ms / 1000));
+  return [Math.floor(s / 60), s % 60]
+    .map((n) => String(n).padStart(2, "0"))
+    .join(":");
 }
 export function Monitor({
   stream,
-  take,
+  clip,
   phase,
   t,
-  mode,
   time,
-  trackingOn,
   flip,
   setFlip,
   focus,
   setFocus,
-  withSound,
-  showVideo,
-  count,
   sensor,
-  feed,
-  direct,
-  revealScreen,
+  view,
+  lang,
+  reading,
+  bet,
+  active,
 }) {
-  const video = useRef(null),
-    overlay = useRef(null),
+  const display = useRef({});
+  display.current = { lang, flip };
+  const video = useRef(),
+    overlay = useRef(),
     [face, setFace] = useState("load");
-  const live = !!stream && !take;
-  const idle = !live && !take;
-  const mirror = live && flip;
+  const trackingVideo = !!(stream || clip);
   useEffect(() => {
-    if (live) {
-      const el = video.current;
-      el.srcObject = stream;
-      el.play().catch(() => {});
-      return () => {
-        el.srcObject = null;
-      };
-    }
-  }, [live, stream]);
-  useEffect(() => {
-    if (!live || !trackingOn) return;
+    if (!trackingVideo) return;
+    const el = video.current,
+      canvas = overlay.current,
+      ctx = canvas.getContext("2d");
+    Object.assign(view.current, { video: el, overlay: canvas });
     let disposed = false,
       engine,
-      frame,
+      raf,
       last = -1,
       stamp = -100;
     setFace("load");
-    const canvas = overlay.current,
-      ctx = canvas.getContext("2d");
+    if (stream) {
+      el.srcObject = stream;
+      el.play().catch(() => {});
+    }
+    const reduced = matchMedia("(prefers-reduced-motion: reduce)");
+    const fail = () => {
+      if (disposed) return;
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+      sensor.current(el, null, performance.now(), null, true);
+      setFace("off");
+    };
     const loop = (now) => {
       if (disposed) return;
-      const el = video.current;
-      if (!el) return;
-      if (el.readyState >= 2 && now - stamp >= 65 && last !== el.currentTime) {
+      if (el.readyState >= 2 && now - stamp >= 60 && last !== el.currentTime) {
         last = el.currentTime;
         stamp = now;
         try {
@@ -110,17 +102,32 @@ export function Monitor({
             canvas.width = el.videoWidth;
             canvas.height = el.videoHeight;
           }
-          const points = engine.detectForVideo(el, now).faceLandmarks[0];
-          landmarks(ctx, points, mode);
-          sensor?.current?.(el, canvas, points, now);
-          setFace(points?.length ? "on" : "missing");
+          const frame = engine.detectForVideo(el, now);
+          const points = frame.faceLandmarks[0];
+          const reading = measure(
+            points,
+            frame.faceBlendshapes?.[0]?.categories,
+            el.videoWidth,
+            el.videoHeight,
+          );
+          faceOverlay(
+            ctx,
+            points,
+            edges,
+            reading,
+            !!stream && display.current.flip,
+            display.current.lang,
+            now,
+            reduced.matches,
+          );
+          sensor.current(el, points, now, reading);
+          setFace(reading ? "on" : "missing");
         } catch {
-          sensor?.current?.(el, canvas, null, now, true);
-          setFace("off");
+          fail();
           return;
         }
       }
-      frame = requestAnimationFrame(loop);
+      raf = requestAnimationFrame(loop);
     };
     tracking()
       .then((e) => {
@@ -129,253 +136,116 @@ export function Monitor({
           return;
         }
         engine = e;
-        frame = requestAnimationFrame(loop);
+        raf = requestAnimationFrame(loop);
+        if (clip) el.play().catch(() => {});
       })
-      .catch(() => {
-        if (!disposed) {
-          sensor?.current?.(
-            video.current,
-            canvas,
-            null,
-            performance.now(),
-            true,
-          );
-          setFace("off");
-        }
-      });
+      .catch(fail);
     return () => {
       disposed = true;
       engine?.close();
-      cancelAnimationFrame(frame);
-      ctx.clearRect(0, 0, canvas.width, canvas.height);
+      cancelAnimationFrame(raf);
+      if (stream) el.srcObject = null;
+      if (view.current.video === el)
+        Object.assign(view.current, { video: null, overlay: null });
     };
-  }, [live, trackingOn, mode, stream, sensor]);
-  const recording = phase === "record" || phase === "live";
-  const headline =
-    take?.mode === "voice" || (take?.freeMix && take.reveal === 1)
-      ? take.voice === "?"
-        ? t("Illisible", "Unclear")
-        : take.voice
-      : take?.mode === "duel" && take.reveal === 1
-        ? {
-            red: t("Rouge", "Red"),
-            black: t("Noire", "Black"),
-            "?": t("Illisible", "Unclear"),
-          }[take.voice]
-        : null;
-  const verdict =
-    take?.bluff === "bluff" ? t("il ment.", "bluff.") : t("vérité.", "truth.");
-  const playback =
-    withSound === "final" && take?.final
-      ? take.final
-      : withSound
-        ? take?.original
-        : take?.url;
-  const status =
-    phase === "train"
-      ? t("Apprentissage", "Training")
-      : recording
-        ? direct
-          ? t("Direct · REC", "Live · REC")
-          : t("REC", "REC")
-        : take
-          ? withSound === "final"
-            ? t("Montage", "Final edit")
-            : withSound
-              ? t("Original", "Original")
-              : t("Copie muette", "Silent copy")
-          : live
-            ? t("En direct", "Live")
-            : t("Caméra coupée", "Camera off");
-  const faceState = {
-    load: t("Initialisation", "Starting"),
-    on: t("Visage détecté", "Face detected"),
-    missing: t("Hors cadre", "Out of frame"),
-    off: t("Suivi indisponible", "Tracking unavailable"),
-  };
-  const fullscreen = focus
-    ? t("Réduire", "Exit focus")
-    : t("Agrandir", "Focus");
+  }, [stream, clip, sensor, view, trackingVideo]);
+  const mirrored = flip && !!stream;
+  const visor = face === "on" && reading;
   return (
-    <div
-      className={
-        "monitor " + (idle ? "idle " : "") + (recording ? "is-recording" : "")
-      }
-    >
-      {idle && (
-        <>
-          <Mask mode={mode} />
-          <div className="scan" />
-          <div className="ticks left" />
-          <div className="ticks right" />
-        </>
-      )}
-      {live && (
+    <div className={"stage " + (clip ? "playback" : "")}>
+      {trackingVideo ? (
         <>
           <video
-            className={mirror ? "mirror" : ""}
+            key={clip || "cam"}
             ref={video}
-            autoPlay
             muted
             playsInline
+            controls={!!clip}
+            src={clip || undefined}
+            className={mirrored ? "mirror" : ""}
           />
           <canvas
-            className={"overlay " + (mirror ? "mirror" : "")}
             ref={overlay}
+            className={"overlay " + (mirrored ? "mirror" : "")}
           />
         </>
+      ) : (
+        <Mask />
       )}
-      {take && (
-        <video
-          key={playback}
-          className="playback"
-          src={playback}
-          autoPlay={withSound === "final"}
-          controls
-          playsInline
-          preload="auto"
-          ref={showVideo}
-        />
-      )}
-      <div className="hud">
-        <div className="caps status">
-          {recording ? (
-            <i className="dot rec" />
-          ) : idle ? (
-            <VideoOff />
-          ) : live ? (
+      <div className="stageTop">
+        <span className={"tag " + (active ? "air" : "")}>
+          {active ? (
+            <i />
+          ) : clip ? (
             <Video />
-          ) : withSound ? (
-            <AudioLines />
+          ) : stream ? (
+            <Radio />
           ) : (
-            <MicOff />
+            <VideoOff />
           )}
-          {status}
+          {active
+            ? phase === "live"
+              ? t("En direct", "On air")
+              : t("Prise", "Recording")
+            : clip
+              ? t("Relecture", "Playback")
+              : stream
+                ? t("Aperçu", "Preview")
+                : t("Caméra éteinte", "Camera off")}
+        </span>
+        <span className="tag timer">
+          <MicOff />
+          {clip ? t("Sans son", "Muted") : clock(time)}
+        </span>
+      </div>
+      {bet && (
+        <div className={"reveal " + bet.result} key={bet.id}>
+          <small>#{String(bet.id).padStart(2, "0")}</small>
+          <b>{bet.result === "truth" ? t("Vérité", "Truth") : "Bluff"}</b>
+          {bet.confidence != null && (
+            <span>{Math.round(bet.confidence * 100)}%</span>
+          )}
         </div>
-        <div className="caps status">
-          {take ? "#" + String(take.number).padStart(2, "0") : time}
+      )}
+      <div className="stageBottom">
+        <span className={"tag " + (visor ? "linked" : "")}>
+          <ScanFace />
+          {!trackingVideo
+            ? t("Suivi facial", "Face tracking")
+            : visor
+              ? reading.landmarks +
+                " PTS · " +
+                reading.channels +
+                " " +
+                t("canaux", "channels")
+              : face === "off"
+                ? t("Suivi indisponible", "Tracking unavailable")
+                : face === "load"
+                  ? t("Initialisation", "Starting")
+                  : t("Cadre ton visage", "Center your face")}
+        </span>
+        <div className="tools">
+          {stream && (
+            <button
+              title={t("Miroir", "Mirror")}
+              aria-pressed={flip}
+              onClick={() => setFlip(!flip)}
+            >
+              <FlipHorizontal2 />
+            </button>
+          )}
+          <button
+            title={
+              focus
+                ? t("Quitter le plein écran", "Exit focus")
+                : t("Plein écran", "Focus view")
+            }
+            onClick={() => setFocus(!focus)}
+          >
+            {focus ? <Minimize /> : <Maximize />}
+          </button>
         </div>
       </div>
-      <canvas
-        className={"cinema " + (phase === "reveal" ? "playing" : "")}
-        ref={revealScreen}
-        width="1280"
-        height="720"
-        aria-hidden="true"
-      />
-      {direct && phase === "live" && feed.bet && (
-        <div
-          key={"bet" + feed.bet.id}
-          className={"liveBet " + feed.bet.result}
-          role="status"
-        >
-          <span className="caps">
-            {t("Pari IA", "AI bet")} #{feed.bet.id}
-          </span>
-          <b>{feed.bet.text}</b>
-        </div>
-      )}
-      {direct && phase === "live" && feed.caption && (
-        <div key={feed.at} className="caption">
-          <span>
-            {mode !== "voice" && <em>#{feed.captionId} </em>}
-            {feed.caption}
-          </span>
-        </div>
-      )}
-      {take && take.reveal > 0 && !withSound && phase !== "reveal" && (
-        <div
-          key={take.reveal}
-          className={"resultShow " + (!headline ? take.bluff : "")}
-        >
-          <span className="caps">
-            {headline
-              ? t("Lecture proposée", "Lip reading")
-              : t("Pari de l’IA", "AI guess")}
-          </span>
-          <strong>
-            {(headline || verdict).split(" ").map((word, i) => (
-              <span key={i} style={{ "--n": Math.min(i, 9) }}>
-                {word}{" "}
-              </span>
-            ))}
-          </strong>
-        </div>
-      )}
-      {!take && (
-        <div className="rails">
-          <i />
-          <i />
-          <i />
-          <i />
-        </div>
-      )}
-      {!take && (
-        <div className="hud low">
-          <div className="caps status">
-            {live && trackingOn ? (
-              <>
-                <ScanFace />
-                {faceState[face]}
-              </>
-            ) : (
-              <>
-                <MicOff />
-                {t("Analyse sans son", "Silent analysis")}
-              </>
-            )}
-          </div>
-          <div className="actions">
-            {live && (
-              <button
-                className="icon shade"
-                title={t("Miroir", "Mirror")}
-                disabled={phase !== "idle"}
-                onClick={() => setFlip(!flip)}
-              >
-                <FlipHorizontal2 />
-              </button>
-            )}
-            <button
-              className="icon shade"
-              title={fullscreen}
-              onClick={() => setFocus(!focus)}
-            >
-              {focus ? <Minimize /> : <Maximize />}
-            </button>
-          </div>
-        </div>
-      )}
-      {phase === "analysis" && (
-        <div className="readout" aria-hidden="true">
-          {Array.from({ length: 28 }, (_, i) => (
-            <i key={i} style={{ "--i": i }} />
-          ))}
-        </div>
-      )}
-      {phase === "count" && (
-        <div className="count" key={count}>
-          {count}
-        </div>
-      )}
-      {["prepare", "opening", "analysis", "framing", "render"].includes(
-        phase,
-      ) && (
-        <div className="busy">
-          <div className="sweep" />
-          <div className="caps">
-            {phase === "framing"
-              ? t("Cadrage des lèvres", "Framing lips")
-              : phase === "render"
-                ? t("Synchronisation de la voix", "Synchronizing speech")
-                : phase === "analysis"
-                  ? t("Analyse en cours", "Analyzing")
-                  : phase === "opening"
-                    ? t("Accès à la caméra", "Opening camera")
-                    : t("Suppression du son", "Removing audio")}
-          </div>
-        </div>
-      )}
     </div>
   );
 }

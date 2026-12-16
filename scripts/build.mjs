@@ -1,6 +1,7 @@
 import { build } from "esbuild";
 import { createHash } from "node:crypto";
-import { readFile, writeFile, mkdir, cp, copyFile } from "node:fs/promises";
+import { readFile, writeFile, mkdir, rm, cp, copyFile } from "node:fs/promises";
+await rm("dist", { recursive: true, force: true });
 await mkdir("dist", { recursive: true });
 await mkdir("dist/site", { recursive: true });
 const task = "face_landmarker.task";
@@ -30,7 +31,7 @@ for (const font of ["geist", "geist-mono"])
 await cp("app/index.html", "dist/site/index.html");
 await cp("app/style.css", "dist/site/style.css");
 await cp("app/logo.svg", "dist/site/logo.svg");
-await cp("server/voice.swift", "dist/voice.swift");
+
 const mesh = { v: [], f: [] };
 for (const line of (await readFile("assets/face.obj", "utf8")).split("\n")) {
   const [key, ...parts] = line.trim().split(/\s+/);
@@ -65,7 +66,6 @@ const licenses = [
     (x) => "node_modules/" + x + "/LICENSE",
   ),
   "node_modules/lucide-react/LICENSE",
-  "node_modules/jose/LICENSE.md",
 ];
 await writeFile(
   "dist/NOTICE.txt",

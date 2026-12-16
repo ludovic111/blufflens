@@ -8,14 +8,8 @@ export async function api(path, body, signal) {
     },
   });
   if (!res.ok) throw new Error((await res.json()).error || "service");
-  if (path === "dub")
-    return {
-      movie: await res.blob(),
-      timing: JSON.parse(res.headers.get("X-Timing")),
-    };
-  return path === "mute" || path === "speech" ? res.blob() : res.json();
+  return path === "mute" ? res.blob() : res.json();
 }
-export const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 export function download(url, name) {
   const a = document.createElement("a");
   a.href = url;
@@ -24,29 +18,6 @@ export function download(url, name) {
   a.click();
   a.remove();
 }
-export function exportSession(rows) {
-  const blob = new Blob(
-    [
-      JSON.stringify(
-        rows.map(({ url, original, final, ...r }) => r),
-        null,
-        2,
-      ),
-    ],
-    { type: "application/json" },
-  );
-  const u = URL.createObjectURL(blob);
-  download(u, "blufflens-" + Date.now() + ".json");
-  setTimeout(() => URL.revokeObjectURL(u), 30000);
-}
-export function release(take) {
-  if (!take) return;
-  URL.revokeObjectURL(take.url);
-  URL.revokeObjectURL(take.original);
-  if (take.final) URL.revokeObjectURL(take.final);
-}
-export const playground =
-  "https://aistudio.google.com/apps/bundled/gemini-decisions-api-playground?fullscreenApplet=true";
 // Recording both live feeds in HD can stall the Windows browser video encoders.
 export function cameraTarget(live, save, platform) {
   const compact = live && save && /^Win/i.test(platform);
@@ -57,11 +28,9 @@ export function cameraTarget(live, save, platform) {
   };
 }
 export function record(stream, finish, fail) {
-  const mimeType = [
-    "video/webm;codecs=vp8,opus",
-    "video/webm",
-    "video/mp4",
-  ].find((t) => MediaRecorder.isTypeSupported(t));
+  const mimeType = ["video/webm;codecs=vp8", "video/webm", "video/mp4"].find(
+    (t) => MediaRecorder.isTypeSupported(t),
+  );
   const r = new MediaRecorder(stream, {
     ...(mimeType ? { mimeType } : {}),
     videoBitsPerSecond: 4800000,
@@ -82,13 +51,9 @@ export function record(stream, finish, fail) {
 }
 export const message = (reason, t) => {
   const errors = {
-    autoplay: t(
-      "Le navigateur a bloqué le démarrage. Ta vidéo est prête dans le lecteur.",
-      "Autoplay blocked by browser. Your video is ready in the player.",
-    ),
-    framing: t(
-      "Mouvements des lèvres difficiles à lire. Rapproche-toi, éclaire ta bouche et articule face à la caméra.",
-      "Lip movement is unclear. Bring your face closer, light your mouth and face the camera.",
+    face: t(
+      "Aucun visage net dans cette vidéo. Cadre ton visage et refais une prise.",
+      "No clear face in this video. Center your face and try another clip.",
     ),
     archive: t(
       "Sauvegarde incomplète. Vérifie les fichiers et l’espace disque.",
@@ -101,10 +66,6 @@ export const message = (reason, t) => {
     tracking: t(
       "Le suivi du visage a échoué. Rouvre la caméra.",
       "Face tracking failed. Reopen the camera.",
-    ),
-    sample: t(
-      "Aucun mouvement lisible. Articule une phrase courte.",
-      "No clear motion. Mouth a short phrase.",
     ),
     NotAllowedError: t(
       "Accès refusé. Autorise la caméra dans ton navigateur ou importe un fichier.",
@@ -150,22 +111,9 @@ export const message = (reason, t) => {
       "Accès refusé par le modèle. Vérifie le forfait et le projet.",
       "Access denied by the model. Check your plan and project.",
     ),
-    quota: t(
-      "Quota atteint. Réessaie plus tard ou passe en manuel.",
-      "Quota reached. Try later or switch to manual.",
-    ),
-    unseen: t(
-      "Le modèle n’a demandé aucune image. Essaie le transfert manuel.",
-      "The model requested no frames. Try manual transfer.",
-    ),
-    unsupported: t(
-      "Ce service a refusé la vidéo. Essaie le transfert manuel.",
-      "Video request rejected. Try manual transfer.",
-    ),
-    format: t(
-      "Réponse inattendue. Relance ou saisis le résultat.",
-      "Unexpected response. Retry or enter the result.",
-    ),
+    quota: t("Quota atteint. Réessaie plus tard.", "Quota reached. Try later."),
+    unsupported: t("Ce service a refusé la vidéo.", "Video request rejected."),
+    format: t("Réponse inattendue. Relance.", "Unexpected response. Retry."),
     model: t(
       "Choisis un modèle disponible dans les réglages.",
       "Choose an available model in settings.",
@@ -175,12 +123,8 @@ export const message = (reason, t) => {
       "Remote endpoints require HTTPS.",
     ),
     provider: t(
-      "Analyse interrompue. Réessaie ou passe en manuel.",
-      "Analysis interrupted. Retry or switch to manual.",
-    ),
-    voice: t(
-      "Aucune voix disponible. Vérifie les voix système.",
-      "No voice available. Check system voices.",
+      "Analyse interrompue. Réessaie.",
+      "Analysis interrupted. Retry.",
     ),
     busy: t(
       "Une autre analyse est en cours. Réessaie dans un instant.",
@@ -201,11 +145,8 @@ export async function openArchive(mode) {
     event: (e) => api("archive/event?id=" + id, JSON.stringify(e)),
     part: (file, index, blob) =>
       api("archive/part?" + new URLSearchParams({ id, file, index }), blob),
-    finish: (file, audio = false) =>
-      api(
-        "archive/finish?" +
-          new URLSearchParams({ id, file, audio: audio ? "1" : "0" }),
-      ),
+    finish: (file) =>
+      api("archive/finish?" + new URLSearchParams({ id, file })),
   };
 }
 
@@ -219,13 +160,12 @@ export async function saveTake(row, raw, muted) {
   return a;
 }
 export function film(archive, key, stream, fail) {
-  const type = ["video/webm;codecs=vp8,opus", "video/webm", "video/mp4"].find(
-    (t) => MediaRecorder.isTypeSupported(t),
+  const type = ["video/webm;codecs=vp8", "video/webm", "video/mp4"].find((t) =>
+    MediaRecorder.isTypeSupported(t),
   );
   const recorder = new MediaRecorder(stream, {
     ...(type ? { mimeType: type } : {}),
     videoBitsPerSecond: 7500000,
-    audioBitsPerSecond: 192000,
   });
   const file = key + (recorder.mimeType.includes("mp4") ? ".mp4" : ".webm");
   let queue = Promise.resolve(),
@@ -256,7 +196,7 @@ export function film(archive, key, stream, fail) {
       queue
         .then(() => {
           if (broken || !idx) throw Error("archive");
-          return archive.finish(file, stream.getAudioTracks().length > 0);
+          return archive.finish(file);
         })
         .then(resolve, reject);
   });
@@ -267,3 +207,5 @@ export function film(archive, key, stream, fail) {
     return finished;
   };
 }
+export const playground =
+  "https://aistudio.google.com/apps/bundled/gemini-decisions-api-playground?fullscreenApplet=true";

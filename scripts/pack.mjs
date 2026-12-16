@@ -1,6 +1,7 @@
-import { mkdir, cp, copyFile, writeFile } from "node:fs/promises";
+import { mkdir, rm, cp, copyFile, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 const target = resolve("release", "Blufflens");
+await rm(target, { recursive: true, force: true });
 await mkdir(target, { recursive: true });
 const apple = join(target, "Blufflens.app", "Contents");
 await mkdir(join(apple, "MacOS"), { recursive: true });
@@ -19,8 +20,8 @@ await writeFile(
 <key>CFBundleName</key><string>Blufflens</string>
 <key>CFBundleIdentifier</key><string>io.github.ludovic111.blufflens</string>
 <key>CFBundleIconFile</key><string>Blufflens.icns</string>
-<key>CFBundleShortVersionString</key><string>1.1.0</string>
-<key>CFBundleVersion</key><string>2</string>
+<key>CFBundleShortVersionString</key><string>1.2.0</string>
+<key>CFBundleVersion</key><string>3</string>
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>LSUIElement</key><true/>
 </dict></plist>`,
