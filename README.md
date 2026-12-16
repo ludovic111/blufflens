@@ -2,6 +2,10 @@
 
 A visual bluffing game for macOS, Windows and Linux. Play live or record a short clip. Gemini Decision 2 bets on bluff or truth while the local face tracker draws a moving mesh and six expression traces. The camera runs without a microphone. English and French are built in.
 
+> **Does it work? About halfway.** I told it I breathe oxygen. It called my bluff.
+>
+> We haven't measured its accuracy. If you can help it stop accusing people of photosynthesis, [send a pull request](CONTRIBUTING.md). Better calibration, smarter ways to call a tie and reproducible tests are especially welcome.
+
 ![Blufflens camera preview showing an anonymous point cloud and the facial activity panel](assets/studio.png)
 
 ## Play
