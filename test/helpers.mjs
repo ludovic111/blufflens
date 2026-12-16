@@ -18,12 +18,15 @@ export async function browserCase(test, { save = false, key = true } = {}) {
     fetcher: async (url, o) => {
       const data = JSON.parse(o.body);
       calls.push({ url, data });
+      const matching = !!data.questions.guess.criteria.a;
       return Response.json({
         answers: {
           guess: {
-            choice: "bluff",
+            choice: matching ? "b" : "bluff",
             confidence: 0.82,
-            probabilities: { bluff: 0.82, truth: 0.18 },
+            probabilities: matching
+              ? { b: 0.82, a: 0.18 }
+              : { bluff: 0.82, truth: 0.18 },
           },
           cue: { choice: "brows" },
         },

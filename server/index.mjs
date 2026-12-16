@@ -146,6 +146,7 @@ export function createApp({
           clip,
           data,
           live,
+          order: p.get("compare"),
           lang: p.get("lang"),
           provider: p.get("provider"),
           fetcher,

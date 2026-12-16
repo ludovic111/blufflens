@@ -1,3 +1,4 @@
+import { vector } from "./profile.mjs";
 // Blendshape coefficients are estimates of visible movement, not measurements of muscle force.
 export const regions = ["brows", "eyes", "cheeks", "smile", "lips", "jaw"];
 export const names = {
@@ -44,6 +45,7 @@ export function measure(points, shapes, width, height) {
   return {
     levels: shapes?.length ? levels : null,
     closed,
+    vector: vector(points, shapes, width, height),
     tilt: Math.round((Math.atan2(eyeY, eyeX) * 180) / Math.PI),
     landmarks: points.length,
     channels: shapes?.length || 0,
@@ -90,7 +92,8 @@ export class Meter {
 // Only submit a complete run of face frames. The first bet doesn't require speech.
 // Wait between requests, and don't repeat an unchanged face when at rest.
 export class FaceWindow {
-  constructor() {
+  constructor(compared = false) {
+    this.compared = compared;
     this.next = 0;
     this.clear();
   }
@@ -98,17 +101,24 @@ export class FaceWindow {
     this.frames = [];
     this.last = null;
   }
-  add(time, frame, sample) {
+  add(time, frame, sample, pending = false) {
     if (!frame || !sample) {
       this.clear();
       return;
     }
     if (this.frames.length && time - this.frames.at(-1).time > 550)
       this.clear();
-    this.frames = this.frames.filter((p) => time - p.time <= 1850);
+    this.frames = this.frames.filter(
+      (p) => time - p.time <= (this.compared ? 2250 : 1850),
+    );
     this.frames.push({ time, frame, sample });
     const first = this.frames[0];
-    if (time < this.next || this.frames.length < 7 || time - first.time < 1350)
+    if (
+      pending ||
+      time < this.next ||
+      this.frames.length < 7 ||
+      time - first.time < (this.compared ? 1950 : 1350)
+    )
       return;
     if (this.last && sample.levels) {
       const moved = this.frames.some(

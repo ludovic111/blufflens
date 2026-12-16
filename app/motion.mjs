@@ -41,3 +41,28 @@ export function mosaic(frames) {
     ),
   );
 }
+
+// One chronological row per example, then a fresh unseen target row.
+export function comparison(rows) {
+  const panel = document.createElement("canvas");
+  panel.width = 176 * 8;
+  panel.height = 176 * 3;
+  const c = panel.getContext("2d");
+  rows.forEach((frames, row) => {
+    const span = frames.at(-1).time - frames[0].time;
+    for (let i = 0; i < 8; i++) {
+      const time = frames[0].time + (span * i) / 7;
+      const nearest = frames.reduce((a, b) =>
+        Math.abs(b.time - time) < Math.abs(a.time - time) ? b : a,
+      );
+      c.drawImage(nearest.frame, 176 * i, 176 * row);
+    }
+  });
+  return new Promise((resolve, reject) =>
+    panel.toBlob(
+      (b) => (b ? resolve(b) : reject(Error("media"))),
+      "image/jpeg",
+      0.9,
+    ),
+  );
+}

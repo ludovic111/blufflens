@@ -1,3 +1,4 @@
+import { outcome, percent } from "./profile.mjs";
 import React, { useEffect, useRef, useState } from "react";
 import {
   ScanFace,
@@ -57,6 +58,7 @@ export function Monitor({
   view,
   lang,
   reading,
+  guide,
   bet,
   active,
 }) {
@@ -91,7 +93,7 @@ export function Monitor({
     };
     const loop = (now) => {
       if (disposed) return;
-      if (el.readyState >= 2 && now - stamp >= 60 && last !== el.currentTime) {
+      if (el.readyState >= 2 && now - stamp >= 31 && last !== el.currentTime) {
         last = el.currentTime;
         stamp = now;
         try {
@@ -198,13 +200,25 @@ export function Monitor({
           {clip ? t("Sans son", "Muted") : clock(time)}
         </span>
       </div>
+      {guide && visor && (
+        <div
+          className={"reveal guide step" + guide.step}
+          key={"guide" + guide.step}
+        >
+          <small>
+            {guide.step === 2 ? "✓" : "0" + (guide.step + 1) + " / 02"}
+          </small>
+          <b>{guide.text}</b>
+          {guide.step !== 2 && (
+            <i style={{ transform: "scaleX(" + guide.progress + ")" }} />
+          )}
+        </div>
+      )}
       {bet && (
         <div className={"reveal " + bet.result} key={bet.id}>
           <small>#{String(bet.id).padStart(2, "0")}</small>
-          <b>{bet.result === "truth" ? t("Vérité", "Truth") : "Bluff"}</b>
-          {bet.confidence != null && (
-            <span>{Math.round(bet.confidence * 100)}%</span>
-          )}
+          <b>{outcome(bet.result, t)}</b>
+          {bet.confidence != null && <span>{percent(bet.confidence, t)}</span>}
         </div>
       )}
       <div className="stageBottom">

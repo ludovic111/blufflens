@@ -1099,3 +1099,113 @@ dialog::backdrop {
     aspect-ratio: 1.42;
   }
 }
+.guide {
+  white-space: nowrap;
+  overflow: hidden;
+  max-width: 96%;
+  gap: 10px;
+}
+.guide b {
+  font-size: clamp(15px, 2vw, 36px);
+}
+.guide i {
+  position: absolute;
+  bottom: 0;
+  height: 3px;
+  background: var(--green);
+  left: 0;
+  right: 0;
+  transform-origin: left;
+  transition: transform 100ms linear;
+}
+.guide small,
+.guide.step2 b {
+  color: var(--green);
+}
+.guide.step1 small {
+  color: var(--amber);
+}
+.guide.step1 i {
+  background: var(--amber);
+}
+.uncertain .outcome,
+.reveal.uncertain b {
+  color: #d4dbe1;
+}
+.uncertain .oddsBar {
+  background: #4d5259;
+}
+.uncertain .oddsBar i {
+  background: #b6c0c9;
+}
+.uncertain .oddsLabels span {
+  color: #d4dbe1;
+}
+.explain {
+  color: #d4dbe1;
+  font-size: 13px;
+  margin-top: 6px;
+}
+.evidence {
+  margin-top: 9px;
+  font-size: 13px;
+}
+.evidence summary {
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 5px;
+}
+.evidence summary span {
+  color: #d4dbe1;
+}
+.evidence summary small {
+  font:
+    11px Mono,
+    monospace;
+  color: var(--soft);
+  margin-left: auto;
+}
+.evidence summary:after {
+  content: "+";
+  font:
+    15px Mono,
+    monospace;
+  color: var(--green);
+}
+.evidence[open] summary:after {
+  content: "−";
+}
+.evidence p {
+  font-size: 12px;
+  color: var(--soft);
+  margin-top: 8px;
+}
+.distances {
+  display: grid;
+  grid-template-columns: 1fr auto auto;
+  gap: 6px 14px;
+  margin-top: 10px;
+}
+.distances span:not(:nth-child(3n + 1)) {
+  font:
+    12px Mono,
+    monospace;
+  text-align: right;
+}
+.distances span:nth-child(-n + 3) {
+  color: var(--soft);
+}
+.distances .basis {
+  color: var(--green);
+}
+@media (max-width: 540px) {
+  .guide {
+    bottom: 25%;
+    padding: 8px 12px;
+  }
+  .guide small {
+    font-size: 10px;
+  }
+}

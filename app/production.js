@@ -1,3 +1,4 @@
+import { percent } from "./profile.mjs";
 import { film } from "./client.js";
 
 const lime = "#c5fc70";
@@ -75,6 +76,28 @@ export function liveFilm(archive, stream, view, info, flip, fail) {
       "right",
     );
     const bet = info.bet;
+    if (info.guide) {
+      const g = info.guide;
+      c.fillStyle = "#070909df";
+      c.beginPath();
+      c.roundRect(46, 568, 514, 98, 15);
+      c.fill();
+      const color = g.step === 1 ? "#ff947a" : lime;
+      label(
+        c,
+        g.step === 2 ? "OK" : "0" + (g.step + 1) + "/02",
+        69,
+        623,
+        color,
+      );
+      c.fillStyle = "#fff";
+      c.font = "620 32px Geist,sans-serif";
+      c.fillText(g.text, 146, 626, 389);
+      if (g.step < 2) {
+        c.fillStyle = color;
+        c.fillRect(65, 651, 476 * g.progress, 3);
+      }
+    }
     if (bet && now < info.betExpiry) {
       c.save();
       c.globalAlpha = Math.max(0, Math.min(1, (now - info.at) / 160));
@@ -83,18 +106,39 @@ export function liveFilm(archive, stream, view, info, flip, fail) {
       c.roundRect(46, 576, 362, 94, 16);
       c.fill();
       label(c, "#" + String(bet.id).padStart(2, "0"), 67, 632, "#ccd1ca");
-      c.fillStyle = bet.result === "truth" ? lime : "#ff816a";
+      c.fillStyle =
+        bet.result === "truth"
+          ? lime
+          : bet.result === "bluff"
+            ? "#ff816a"
+            : "#d5dce1";
       c.font = "620 39px Geist,sans-serif";
       c.fillText(bet.text, 120, 636, 160);
       if (bet.confidence != null)
         label(
           c,
-          Math.round(100 * bet.confidence) + "%",
+          percent(bet.confidence, (fr, en) => (info.lang === "fr" ? fr : en)),
           375,
           632,
           "#fff",
           "right",
         );
+      if (bet.comparison) {
+        const m = bet.comparison.samples[2];
+        label(
+          c,
+          m.frames +
+            (info.lang === "fr" ? " IMAGES" : " FRAMES") +
+            "   /   " +
+            m.ms +
+            " MS   /   " +
+            m.fps +
+            " FPS",
+          67,
+          553,
+          "#f8f9f8",
+        );
+      }
       c.restore();
     }
     if (info.reading?.levels) {

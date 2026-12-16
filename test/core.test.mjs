@@ -334,3 +334,104 @@ test("Live bets need a full face window, no mouth motion, cooldown and fresh mov
   for (const t of [9000, 9200, 9400, 10200, 10300, 10400, 10500])
     assert.equal(w.add(t, {}, { levels: { brows: 1 } }), undefined);
 });
+
+import { Calibration, keys, outcome } from "../app/profile.mjs";
+import { unpack, compare } from "../server/comparison.mjs";
+const series = (level) =>
+  Array.from({ length: 21 }, (_, i) => [
+    i * 100,
+    ...keys.map((k) =>
+      k === "browInnerUp"
+        ? level
+        : k.startsWith("eyeBlink") && i >= 2 && i < 4
+          ? 800
+          : 0,
+    ),
+  ]);
+const packet = (traces) =>
+  Buffer.from(JSON.stringify({ image: image.toString("base64"), traces }));
+test("Calibration ignores lead-in, restarts interrupted examples, and preserves completed references", () => {
+  const c = new Calibration();
+  for (let time = 0; time < 2000; time += 100) c.add(time, {}, {});
+  c.add(2000, null, null);
+  assert.equal(c.rows.length, 0);
+  for (let time = 2100; time <= 5100; time += 100) c.add(time, {}, {});
+  assert.equal(c.refs.length, 1);
+  assert.equal(c.refs[0][0].time, 3000);
+  c.add(5300, null, null);
+  for (let time = 5500; time <= 8500; time += 100) c.add(time, {}, {});
+  assert.equal(c.refs.length, 2);
+  assert.equal(c.refs[1].at(-1).time, 8500);
+});
+test("Full facial traces and order-independent mapping preserve Gemini weights", async () => {
+  const trials = [series(50), series(550), series(95)];
+  const run = async (order, choice, traces) =>
+    predict({
+      ...options,
+      data: packet(traces),
+      order,
+      fetcher: async (url, init) => {
+        const body = JSON.parse(init.body);
+        assert.equal(body.input.length, 2);
+        assert.equal(body.input[0].mime_type, "image/jpeg");
+        assert.match(body.input[1].text, /eyeBlinkLeft/);
+        assert.doesNotMatch(body.input[1].text, /truth|bluff/i);
+        return Response.json({
+          answers: {
+            guess: {
+              choice,
+              probabilities:
+                choice === "a" ? { a: 0.7, b: 0.3 } : { b: 0.7, a: 0.3 },
+            },
+            basis: { choice: "brows" },
+          },
+        });
+      },
+    });
+  const a = await run("ab", "a", trials);
+  const b = await run("ba", "b", [trials[1], trials[0], trials[2]]);
+  assert.deepEqual(a, b);
+  assert.equal(a.result, "truth");
+  assert.equal(a.confidence, 0.7);
+  assert.equal(a.basis, "brows");
+  assert.deepEqual(a.comparison.samples[2].blinks, [[200, 200]]);
+  assert.equal(a.comparison.channels, 52);
+  assert.equal(a.comparison.geometry, 10);
+  assert.ok(JSON.stringify(a).length < 6000);
+  assert.equal(
+    (await run("ab", "b", [trials[0], trials[0], trials[2]])).result,
+    "uncertain",
+  );
+});
+test("Nearly even bets stay neutral and invalid comparison inputs are rejected", async () => {
+  const ans = await predict({
+    ...options,
+    fetcher: async () =>
+      Response.json({
+        answers: {
+          guess: {
+            choice: "bluff",
+            probabilities: { truth: 0.491, bluff: 0.509 },
+          },
+        },
+      }),
+  });
+  assert.equal(ans.result, "uncertain");
+  assert.equal(
+    outcome(ans.result, (fr) => fr),
+    "Indécis",
+  );
+  assert.equal(ans.probabilities.bluff, 0.509);
+  const rows = [series(0), series(200), series(150)];
+  assert.equal(compare(rows).report.separated, true);
+  assert.throws(() => unpack(packet([rows[0]])), /format/);
+  rows[0][1][0] = 0;
+  assert.throws(() => unpack(packet(rows)), /format/);
+  rows[0][1][0] = 100;
+  rows[0][1][1] = "prompt";
+  assert.throws(() => unpack(packet(rows)), /format/);
+  await assert.rejects(
+    predict({ ...options, order: "ab", live: false }),
+    /format/,
+  );
+});
